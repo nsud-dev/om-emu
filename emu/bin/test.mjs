@@ -1857,6 +1857,20 @@ if (take("playback's pictures beside movies")) {
   runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
   bad += runs.filter(([, rc]) => rc !== 0).length;
 }
+// a RAW picture's image type and OK's menu under control camapp 1, and the pictures card_images counts (test_playraw.mjs;
+// docs/model-survey.md finding 108): E143, E146 and E147 against the play module natively, a RAW + JPEG picture there and
+// on E137, E144 and E148, the E118 family by its request, with the control of a JPEG's type; the rule of a pair's type on every body;
+// each in a process of its own
+if (take("a RAW picture's menu and the picture count")) {
+  const { MODELS } = await import('../src/fw/models.mjs'), sessions = ['E143', 'E146', 'E147', 'E137', 'E144', 'E148', 'E118', 'E120', 'E122'];
+  const runs = await Promise.all(Object.keys(MODELS).map(async (m) => {
+    const r = await spawnPool(process.execPath, [new URL('../test/test_playraw.mjs', import.meta.url).pathname, ...(sessions.includes(m) ? [] : ['--rule'])], { env: { ...process.env, OM_EMU_MODEL: m } });
+    return [m, r.status, (r.stdout + r.stderr).trim().split('\n')];
+  }));
+  console.log(`a RAW picture's menu and the picture count: ${runs.map(([m, rc]) => `${m} ${rc === 0 ? 'ok' : 'FAILED'}`).join(', ')}`);
+  runs.flatMap(([m, rc, lines]) => (rc === 0 ? [] : lines.map((l) => `${m}: ${l.trim()}`))).forEach((x) => console.log('  ', x));
+  bad += runs.filter(([, rc]) => rc !== 0).length;
+}
 // a movie recording's .MOV file (test_movfile.mjs; docs/hle-gaps/4.3.md 4.3.81): the lab's QuickTime file read by an
 // independent reader (emu/refs/mov.mjs); then REC, 3 s, REC at Movie leaves P1010001.MOV with the recording's frames,
 // sound and time code, which the firmware's own parser takes, the next still is 0002 (S-MOVFILE; the control the mutant

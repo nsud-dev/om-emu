@@ -70,6 +70,7 @@ export * from './facts-controls.mjs';
 export * from './facts-system.mjs';
 export * from './facts-rec.mjs';
 export * from './facts-play.mjs';
+export * from './facts-picturetype.mjs';
 export * from './facts-sensor.mjs';
 export * from './facts-focus.mjs';
 export * from './facts-cores.mjs';

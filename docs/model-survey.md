@@ -2021,13 +2021,25 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    Cmp_PlayComponentBase::get_img_type (`0x50c465c5`) maps the media API's file type of the picture (`0x5040184d`, from
    the DCF fnode's kind at +88) through its table (`0x50e73228`): file type 1 to 1, 2 to 2, 3 to 4, 4 to 0xf00, 5 to 5,
    8 to 9, 9 to 8, 10 to 0x400, 14 to 0x10, the rest to 0 (D; E130's the same instructions, `0x5086004c`, X); the lab's
-   pictures are the DCF database's file type 1 (X: S-CARD's image count is the count of type 1), so their type is 1. The
+   JPEGs are the DCF database's file type 1 (X), so their type is 1; a RAW picture's file type is 3, its type 4. A
+   RAW + JPEG picture is one file of the kind 1 with the flag 0x2 at the fnode's +86, for which the media API gives the
+   file type 5 (`0x504019b5`) and the component the type 5: the rule pictureTypes (`src/fw/facts-picturetype.mjs`) reads
+   both on the 16 bodies with that component, the same on each (D), and holds them against the wizard's table above,
+   which has a handler for 5 alone. Where it refuses a body's code, or finds a pattern of it twice, the pair is a JPEG and the play log has the reason once.
+   The kind 1 has two more flags there, 0x10 for the file type 8 and 0x200 for 14, a .TIF is the kind 2, and the kind 5
+   has a movie's file type (D): the lab answers a JPEG's type for these (open). The
    family's play module's own mapping is not read (?); its GUI's table being E143's, 1 is taken there too (I), and it
-   opens the same "JPEG" wizard (X). S-PLAYCOMP's get_img_type and S-PLAYSEQ's getImageType now answer 1 for a picture
-   shown, 0 for none. After it (X): on the 14 bodies OK draws the wizard (E143 "JPEG" with one item, Rating; the
-   family's "JPEG" with one item and Back / Set; why the other items, Erase among them, are not offered is not read, ?)
-   and PLAY returns to the shooting screen; E147, E144, E139, E134 and E148 still open nothing at OK (why, ?). E143's
-   and E146's playback frames are unchanged (their PLAY does not ask the type, X).
+   opens the same "JPEG" wizard (X). S-PLAYCOMP's get_img_type and S-PLAYSEQ's getImageType answered 1 for a picture
+   shown, 0 for none, from then on, and since 2026-12-27 4 for a RAW picture: E143's own component gives 4 under control
+   camapp 3, and OK opens the wizard of the kind 7, "RAW", with both (X, `test/test_playraw.mjs`; with 1 it opened the
+   "JPEG" one, the kind 8). A RAW + JPEG picture has 5 since 2026-12-28, and OK opens the kind 9 under both (X, E143,
+   E146 and E147; E137, E144, E148, E139 and E134 under control camapp 1; with 1 the "JPEG" one). E118's, E120's and
+   E122's play module is not read, and a pair stays a JPEG there (by the lab's code; no session there had one). After
+   it (X): on the 14 bodies OK draws the wizard (E143 "JPEG" with one item, Rating; the family's "JPEG" with one item
+   and Back / Set; why the other items, Erase among them, are not offered is not read, ?) and PLAY returns to the
+   shooting screen; E147, E144, E139, E134 and E148 opened nothing at OK then, and open it on 2026-12-28 (X,
+   `test/test_playraw.mjs`; what changed it was not looked for). E143's and E146's playback frames are unchanged (their
+   PLAY does not ask the type, X).
 109. **The family's requests that read the response's first word** (2026-11-10, `src/lab/camapp.mjs` SYNC_ZERO; D on
    E122, the same request ids at E118 `0x506b9dd7`, `0x506b9df9`, `0x506b9c68`, `0x506b9cb1` and E120 `0x506669c6`,
    `0x506669e8`, `0x50666857`, `0x506668a0`). The family's GUI asks PlyCom, at PLAY, request 303 (u32 +0; isProtect by
