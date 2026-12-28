@@ -39,8 +39,10 @@
 //   form as E143's +0x2e64.., 128 in all, X), then linear interpolation at the map's positions, the chroma at a pair's
 //   even pixel; the output, format 770, Y Cb Y Cr a pixel pair as 3074. The resizer's program is not read.
 // A-IMGPIPEOLD-3: the decoded picture goes from the codec to the resizer inside the model, and the work buffer both are
-//   given (+0x290c, +0x9ce0) is left as it was: on E144 it lies past the lab's DRAM (0xb5f40600, X). One on the lab's
-//   DRAM is refused, since what the firmware reads there later would be stale.
+//   given (+0x290c, +0x9ce0) is left as it was: on E144 it is 0xb5f40600 (X), past the 256 MiB the lab's
+//   DRAM had there and inside the 384 MiB it has now. One on the lab's DRAM is refused, since what the firmware reads
+//   there later would be stale: no session of the lab's asks for this decode yet (docs/model-survey.md), and one that
+//   does needs the codec's picture written there first, as src/dev/imgpipe.mjs has it (A-IMGPIPE-14).
 // Refused by name, each seen from the driver (X, its words): a reduction by more than 3.249 (the gate 0x1c110000, B
 // 0x109704, +0x5d0 its codes, as E143's reduction unit), an enlargement (A 0x3041), a view of the picture's own size (A
 // 0x3001), a 4:2:0 file (+0x28c8 0x20000), a stream given in parts (+0x2a0c, +0x084 in +0x07c's place), a part of the

@@ -4295,7 +4295,7 @@ if (take("Grainy Film by its controls (E143, E146, E147)")) {
   }
 }
 // H-SHOTALLOC over 20 consecutive pictures (test_shotalloc.mjs): TAKE's shot table and MM's handles left as found
-// after each, on E143, E146 and E147, each in a process of its own; with the session's default white balance
+// after each; and one JPEG whose Bayer block passes 2^32 (no frame written, the JPEG recorded), with its controls; on E143, E146 and E147, each in a process of its own; with the session's default white balance
 // (H-RECWB and S-RAWTHUMB, OM_EMU_REC_WB unset: docs/hle-gaps/4.3.md 4.3.57)
 if (take("H-SHOTALLOC over 20 pictures (E143)")) {
   const env0 = { ...process.env }; delete env0.OM_EMU_REC_WB;
@@ -4304,7 +4304,8 @@ if (take("H-SHOTALLOC over 20 pictures (E143)")) {
     const r = await run;
     const lines = (r.stdout + r.stderr).trim().split('\n');
     console.log(lines.find((l) => /^H-SHOTALLOC over/.test(l)) ?? `H-SHOTALLOC over 20 pictures (${m}): FAILED`);
-    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ') || !/^H-SHOTALLOC over/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
+    console.log(lines.find((l) => /^a JPEG whose Bayer block/.test(l)) ?? `a JPEG whose Bayer block passes 2^32 (${m}): FAILED`);
+    if (r.status !== 0) { lines.filter((l) => l.startsWith('   ') || !/^(H-SHOTALLOC over|a JPEG whose)/.test(l)).forEach((l) => console.log('  ', `${m}: ${l.trim()}`)); bad += 1; }
   }
 }
 // RAW and RAW + JPEG on the card (test_raw.mjs; docs/hle-gaps/4.8.md 4.8.36, 4.8.39): the .ORF with the firmware's
@@ -4347,6 +4348,25 @@ if (take("RAW without REC_IMAGE (E144, E130, E118)")) {
     console.log(sums.length ? sums.join('; ') : `RAW without REC_IMAGE (${model}): FAILED`);
     if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
   }
+}
+// A RAW picture's .ORF on E137, E144 and E148 under control camapp 3 (test_orf_old.mjs; docs/hle-gaps/4.3.md 4.3.113):
+// each file read back from the card, its strip decoded to S-RAWFRAME's frame; RAW + JPEG's .JPG alone, with the missing
+// .ORF named; the time taken, the lever off and on, the log's replay, the uncompressed way at the codec's limit; the
+// card under control camapp 1, where RAW alone is refused by name
+const orfBody = async (model) => {
+  const r = await spawnPool(process.execPath, [new URL('../test/test_orf_old.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: model } });
+  const lines = (r.stdout + r.stderr).trim().split('\n'), sums = lines.filter((l) => /^\S.*: \d+\/\d+$/.test(l));
+  console.log(sums.length ? sums.join('; ') : `a RAW picture's .ORF under control camapp 3 (${model}): FAILED`);
+  if (r.status !== 0) { lines.filter((l) => l.startsWith('   ')).forEach((l) => console.log('  ', `${model}: ${l.trim()}`)); bad += 1; }
+};
+if (take("a RAW picture's .ORF under control camapp 3 (E137)")) {
+  await orfBody('E137');
+}
+if (take("a RAW picture's .ORF under control camapp 3 (E144)")) {
+  await orfBody('E144');
+}
+if (take("a RAW picture's .ORF under control camapp 3 (E148)")) {
+  await orfBody('E148');
 }
 // The RAW codec's driver before the OM-1 (test_cic_old.mjs; docs/model-survey.md finding 189): its form, registers and
 // IRQ in each of the 16 images, and its own start, handler and end run on the unit
@@ -5685,6 +5705,7 @@ if (take("test-pure's firmware-free halves")) {
   const { corePageUnits } = await import('../test/test_corepage.mjs');
   const { cicUnits } = await import('../test/test_raw.mjs');
   const { cicOldUnits } = await import('../test/test_cic_old.mjs');
+  const { orfUnits } = await import('../test/test_orf_old.mjs');
   const { ciccodecUnits } = await import('../test/test_ciccodec.mjs');
   const { snorUnits, stagedUnits, snorForm } = await import('../test/test_snor.mjs');
   const { dspengUnits } = await import('../test/test_dspeng.mjs');
@@ -5713,6 +5734,7 @@ if (take("test-pure's firmware-free halves")) {
     ['the RAW codec\'s stream (src/dev/ciccodec.mjs)', ciccodecUnits()],
     ['the RAW codec\'s register file (S-CIC)', cicUnits()],
     ['the RAW codec\'s register file on the older boards (S-CIC)', cicOldUnits()],
+    ['an .ORF\'s layout and the RAW frame\'s block on the older boards (S-JPEGENC, S-RAWFRAME)', orfUnits()],
     ['the serial NOR flash\'s read DMA (S-SNOR)', snorUnits()],
     ['the fetch guard of the sections still to load (--loader native)', stagedUnits()],
     ['the serial NOR flash\'s read on E143, E146 and E147 (the images)', snorForm()],

@@ -42,6 +42,7 @@
 // The pattern: R = 4095 x / (width - 1), B = 4095 y / (height - 1), both greens 2048 (a ramp in each channel, so a
 // reader can tell rows, columns and the colour sites apart; it is no scene and no white balance)
 import { A, isUnmapped } from '../fw/model.mjs';
+import { srcBayerStill } from '../fw/facts-raw.mjs';
 import { runtime, FirmwareError } from './hle.mjs';
 import { hex8 as h8 } from '../util/hex.mjs';
 import { u16 } from '../util/bytes.mjs';
@@ -64,9 +65,13 @@ const GEOMETRY_FORM = (F) => [0x00, 0x42, null, 0x80, null, 0xcd, null, null, 0x
   0x2c, null, null, 0xf8, 0x72, F + 8, 0x2c, null, null, 0xf8, 0x72, F + 10];
 const GEOMETRY_LENGTH = GEOMETRY_FORM(0).length, GEOMETRY_F = 12;
 // asl 3,d0; add BANKS,d0; mov d0,a2; inc4 a2; mov (a2),d0 (E143), or asl 3,d0; mov BANKS,a3; add a3,d0; mov d0,a0;
-// inc4 a0; mov (a0),d0 (E146 0x50511b1d, BANKS 0x606c1410; E147 0x50520ca1, 0x606e21a0; D): BANKS at bytes 5..8
+// inc4 a0; mov (a0),d0 (E146 0x50511b1d, BANKS 0x606c1410; E147 0x50520ca1, 0x606e21a0; D): BANKS at bytes 5..8;
+// or asl 3,d0; add BANKS,d0; mov d0,a0; inc4 a0; mov (a0),d0 (the bodies before the OM-1, D)
 const BANKS_FORMS = [[0xf8, 0xc0, 0x03, 0xfc, 0xc0, null, null, null, null, 0xf1, 0xe2, 0x52, 0x72],
-  [0xf8, 0xc0, 0x03, 0xfc, 0xdf, null, null, null, null, 0xf1, 0x5c, 0xf1, 0xe0, 0x50, 0x70]];
+  [0xf8, 0xc0, 0x03, 0xfc, 0xdf, null, null, null, null, 0xf1, 0x5c, 0xf1, 0xe0, 0x50, 0x70],
+  [0xf8, 0xc0, 0x03, 0xfc, 0xc0, null, null, null, null, 0xf1, 0xe0, 0x50, 0x70]];
+// how far into MM's handle-to-address its bank table read may lie on the bodies before the OM-1 (the third form)
+const BANKS_SPAN = 0x100;
 // the pool method's loads, in its first POOL_SPAN bytes: the first region's count, `mov COUNT,aN; add aP,aN; movhu
 // (aN),Dk` (24 / 25 imm16, f1 7x, f0 6x: E143 306 at +0x1e, E146 0x50514c89 and E147 0x50523db7 386, D); after it the
 // base, `mov (8,aP),Rn` (f8 0x / 2x 08: E143 +0x28 d3, E146 +0x2a a2, E147 +0x2c d3); the block, `mov (12,aP),Dn` (f8 0x
@@ -92,8 +97,12 @@ const has = (b, form) => b.some((_, i) => i + form.length <= b.length && form.ev
 const matches = (b, form) => form.every((v, i) => v === null || b[i] === v);
 
 // The Bayer buffer's geometry by the firmware's own reader on this body, or {skip: reason} where its bytes differ or
-// MM's block is not the lab's memory ({skip, again: true} where MM's bank 0 has no pool yet)
-export function geometry(sim, R = RAWFRAME_E143) {
+// MM's block is not the lab's memory ({skip, again: true} where MM's bank 0 has no pool yet). img: the body's image,
+// where the port may place no normal-still branch (the bodies before the OM-1, docs/hle-gaps/4.3.md 4.3.113): the branch
+// is then found by its form (src/fw/facts-raw.mjs srcBayerStill), the bank table in MM's handle-to-address, and the
+// pool's address method through bank 0's pool object
+export function geometry(sim, R = RAWFRAME_E143, img = null) {
+  if (img !== null && isUnmapped(A(R.geometry))) return geometryByForm(sim, R, img);
   const none = Object.entries(R).find(([, a]) => isUnmapped(A(a)));
   if (none) return { skip: `the port places no ${none[0]} (E143 ${h8(none[1])}) on this body` };
   const at = A(R.geometry), b = sim.read(runtime(at), GEOMETRY_LENGTH), F = b[GEOMETRY_F];
@@ -106,6 +115,32 @@ export function geometry(sim, R = RAWFRAME_E143) {
   // at / end: the branch and the instruction after its last store (the source record a2 holds every field there)
   const G = { at, end: at + GEOMETRY_LENGTH, src: F, bits: b[4], stride: u16(b, 14), width: u16(b, 20), height: u16(b, 26), crop: [u16(b, 32), u16(b, 38)],
     banks: (bk[5] | bk[6] << 8 | bk[7] << 16 | bk[8] << 24) >>> 0, pool_count: poolN, mm_addr: A(R.mm_addr), pool_addr: runtime(pm), bayer: A(R.bayer) };
+  return placed(sim, G);
+}
+function geometryByForm(sim, R, img) {
+  const none = ['mm_addr', 'bayer'].find((k) => isUnmapped(A(R[k])));
+  if (none) return { skip: `the port places no ${none} (E143 ${h8(R[none])}) on this body` };
+  let S;
+  try { S = srcBayerStill(img); } catch (e) { return { skip: e.message }; }
+  if (!S) return { skip: 'rec_ImgProCtrl_Src_Bayer\'s normal-still branch is not found by its form on this body (src/fw/facts-raw.mjs srcBayerStill)' };
+  const mm = A(R.mm_addr), code = sim.read(runtime(mm), BANKS_SPAN + BANKS_FORMS[2].length);
+  const at = [...code.keys()].filter((i) => i < BANKS_SPAN && matches(code.subarray(i), BANKS_FORMS[2])), [k] = at;
+  if (at.length !== 1) return { skip: `MM's handle-to-address ${h8(mm)} reads ${at.length} bank tables in the known form in its first 0x${BANKS_SPAN.toString(16)} bytes, want one` };
+  const G = { at: 0x50000000 + S.at, end: 0x50000000 + S.at + S.len, src: S.F, bits: S.bits, format: S.format, stride: S.stride, width: S.width, height: S.height, crop: S.crop,
+    banks: (u16(code, k + 5) | u16(code, k + 7) << 16) >>> 0, mm_addr: mm, bayer: A(R.bayer) };
+  // (each address on the way is read from the code or from MM's memory: a word of the lab's memory, or refused)
+  const words = (a) => { if (a % 4 || !mapped(sim, a) || !mapped(sim, a + 15)) throw new RawFrameError(`MM's bank table ${h8(G.banks)}: ${h8(a)} is no place of the lab's memory`); return a; };
+  let pool, pm, n;
+  try {
+    pool = sim.u32(words(G.banks) + 4) >>> 0;
+    if (!pool) return { skip: 'MM\'s bank 0 has no pool yet', again: true };
+    pm = sim.u32(words(sim.u32(words(pool)) >>> 0) + 8) >>> 0;
+    n = pm && mapped(sim, pm) && mapped(sim, pm + POOL_SPAN - 1) ? poolCount(sim.read(pm, POOL_SPAN)) : null;
+  } catch (e) { if (!(e instanceof RawFrameError)) throw e; return { skip: e.message }; }
+  if (n === null) return { skip: `MM's bank 0 pool ${h8(pool)}: its address method ${h8(pm)} has another form on this body`, again: !pm };
+  return placed(sim, { ...G, pool_count: n, pool_addr: pm });
+}
+function placed(sim, G) {
   // the frame in MM's first block of the Bayer's bank (MM kind 0, bank 0: the kind TAKE's allocation asks for the
   // still's kinds 0 and 3 without setting 59729) must be memory of the lab's (E143's bank 0 starts at 0xb8000000, inside
   // the E143 family's 512 MiB since 2026-11-23, src/fw/board.mjs dram_size); where it is not, the fill is skipped with
@@ -113,7 +148,7 @@ export function geometry(sim, R = RAWFRAME_E143) {
   const pool = sim.u32(G.banks + 4) >>> 0;
   if (!pool || sim.u32(sim.u32(pool) + 8) >>> 0 !== G.pool_addr) return { skip: `MM's bank 0 has no pool of the class ${h8(G.pool_addr)} (pool ${h8(pool)}; MM's init not run yet?)`, again: true };
   const base = sim.u32(pool + POOL_BASE) >>> 0, bytes = frameBytes(G);
-  if (!mapped(sim, base) || !mapped(sim, base + bytes - 1)) return { skip: `MM's Bayer block ${h8(base)}..${h8(base + bytes)} (bank 0, its block 0x${(sim.u32(pool + POOL_BLOCK) >>> 0).toString(16)} bytes) lies outside the lab's DRAM` };
+  if (base + bytes > DRAM_VIEW_END || !mapped(sim, base) || !mapped(sim, base + bytes - 1)) return { skip: `MM's Bayer block ${h8(base)}..${h8(base + bytes)} (bank 0, its block 0x${(sim.u32(pool + POOL_BLOCK) >>> 0).toString(16)} bytes) lies outside the lab's DRAM` };
   return G;
 }
 // MM's bank 0 as its pool holds it: {base, block, count} of its first region, or null where geometry() gives no pool
@@ -180,6 +215,10 @@ function poolOf(sim, handle, G) {
   if (count_at === null) throw new RawFrameError(`S-RAWFRAME: the Bayer handle 0x${handle.toString(16)}'s pool ${h8(pool)} has the address method ${h8(method)}, neither bank 0's class's ${h8(G.pool_addr)} nor the plain one's`);
   return { n: handle & 0xFF, count: u16(sim.read(pool + count_at, 2), 0), block: sim.u32(pool + POOL_BLOCK) >>> 0, base: sim.u32(pool + POOL_BASE) >>> 0 };
 }
+// The address of block n of a pool (poolOf's {count, block, base}): n 1..count, and its start below 2^32, so that no sum is
+// cut to 32 bits before it is compared. Null for any other. (A block that starts there and ends past it has an address:
+// what lies outside the lab's memory is the caller's to say)
+export const blockAt = ({ n, count, block, base }) => (n >= 1 && n <= count && base + block * (n - 1) < 2 ** 32 ? base + block * (n - 1) : null);
 // the address of a Bayer handle's block in its pool's first region, where no call of the firmware may be made (S-LIVEEXP).
 // Bank 0x7f, which LIVE TIME's and LIVE COMP's frames come from, is one object outside the banks' table (`mov OBJECT,a0`
 // after MM's test of 0x7f00): +4 a bit for each block handed out, +64 their addresses (its method 0x50536dc0)
@@ -191,9 +230,9 @@ export function handleAddress(sim, handle, G) {
     if (k < 0 || k >= OWN_BANK.blocks || !(sim.u32(at + OWN_BANK.given) >>> k & 1)) throw new RawFrameError(`S-RAWFRAME: the Bayer handle 0x${handle.toString(16)} is no block MM's bank 0x7f handed out`);
     return sim.u32(at + OWN_BANK.addresses + 4 * k) >>> 0;
   }
-  const { n, count, block, base } = poolOf(sim, handle, G);
-  if (n < 1 || n > count) throw new RawFrameError(`S-RAWFRAME: the Bayer handle 0x${handle.toString(16)} is not one of the ${count} blocks of its pool's first region`);
-  return (base + block * (n - 1)) >>> 0;
+  const pool = poolOf(sim, handle, G), at = blockAt(pool);
+  if (at === null) throw new RawFrameError(`S-RAWFRAME: the Bayer handle 0x${handle.toString(16)} is not one of the ${pool.count} blocks of its pool's first region (base ${h8(pool.base)}, block 0x${pool.block.toString(16)})`);
+  return at;
 }
 // S-RAWFRAME on a shot {id}: TAKE's Bayer handle and MM's address natively, MM's block from the handle's pool, the
 // pattern written. Returns {handle, address, size, block, base, geometry}; throws where the buffer is missing or the
@@ -207,7 +246,7 @@ export function handleAddress(sim, handle, G) {
 export function rawFrame(lab, shot, G, data = pattern(G), bus = null) {
   const sim = lab.sim, { handle, address } = bayerAt(lab, shot, G);
   const { n, count, block, base } = poolOf(sim, handle, G);
-  if (n > count || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWFRAME: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${u16(count, 0)} blocks)`);
+  if (address !== blockAt({ n, count, block, base })) throw new RawFrameError(`S-RAWFRAME: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${count} blocks)`);
   const size = frameBytes(G);
   if (data !== null && data.length !== size) throw new RangeError(`S-RAWFRAME: a frame of ${data.length} bytes, want ${size}`);
   if (address + size > DRAM_VIEW_END) {
@@ -288,6 +327,9 @@ function poolOne(b) {
 }
 const u32le = (b, i) => (b[i] | b[i + 1] << 8 | b[i + 2] << 16 | b[i + 3] << 24) >>> 0;
 
+// The port's places of MM's handle-to-address and of TAKE's thumbnail lookup, null where it places none
+export const placedLookups = () => Object.fromEntries([['mm_addr', RAWFRAME_E143.mm_addr], ['thumb', THUMB_E143.thumb]].map(([k, a]) => [k, isUnmapped(A(a)) ? null : A(a)]));
+
 // The thumbnail's reading on this body, or {skip: reason} where its bytes differ
 export function thumbGeometry(sim, R = THUMB_E143) {
   const none = Object.entries(R).find(([, a]) => isUnmapped(A(a)));
@@ -328,9 +370,11 @@ export function thumbPattern(G, w, h) {
 // S-RAWTHUMB on a shot {id, record} after S-RAWFRAME (G its geometry, T thumbGeometry's): TAKE's thumbnail handle and
 // MM's address natively, the size by the record's mode as the white-balance step picks it, the planes written. Returns
 // {handle, address, size, block, width, height}; throws where the buffer is missing or the planes do not fit MM's block
-export function rawThumb(lab, shot, G, T) {
+// The shot's thumbnail buffer: TAKE's handle by the lookup thumb, MM's address of it, natively, and MM's block from the
+// handle's pool. Returns {handle, address, block: its bytes}; throws where the address is not that block's
+export function thumbAt(lab, shot, G, thumb) {
   const sim = lab.sim, e0 = lab.kernel.errors.length;
-  const handle = lab.call(T.thumb, { d0: shot.id }, null, null, 2000000).d0 & 0xFFFF;
+  const handle = lab.call(thumb, { d0: shot.id }, null, null, 2000000).d0 & 0xFFFF;
   const address = lab.call(G.mm_addr, { d0: handle }, null, null, 2000000).d0 >>> 0;
   if (!handle || !address || lab.kernel.errors.length !== e0) throw new RawFrameError(`S-RAWTHUMB: the shot ${shot.id}'s thumbnail handle 0x${handle.toString(16)}, MM's address ${h8(address)} (error logs: ${lab.kernel.errors.slice(e0).map(([c]) => h8(c)).join(' ') || 'none'})`);
   const pool = sim.u32(G.banks + 8 * (handle >>> 8) + 4) >>> 0, method = pool ? sim.u32(sim.u32(pool) + 8) >>> 0 : 0;
@@ -339,13 +383,22 @@ export function rawThumb(lab, shot, G, T) {
   const one = method && method !== G.pool_addr ? poolOne(sim.read(method, POOL_SPAN)) : null;
   if (!pool || (method !== G.pool_addr && !one)) throw new RawFrameError(`S-RAWTHUMB: the thumbnail handle 0x${handle.toString(16)}'s pool ${h8(pool)} has the address method ${h8(method)}, neither bank 0's class ${h8(G.pool_addr)} nor one of one region`);
   const n = handle & 0xFF, count = one ?? u16(sim.read(pool + G.pool_count, 2), 0), block = sim.u32(pool + POOL_BLOCK) >>> 0, base = sim.u32(pool + POOL_BASE) >>> 0;
-  if (n < 1 || n > count || address !== (base + block * (n - 1)) >>> 0) throw new RawFrameError(`S-RAWTHUMB: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${count} blocks)`);
+  if (address !== blockAt({ n, count, block, base })) throw new RawFrameError(`S-RAWTHUMB: MM's address ${h8(address)} of the handle 0x${handle.toString(16)} is not block ${n} of its pool's first region (base ${h8(base)}, block 0x${block.toString(16)}, ${count} blocks)`);
+  return { handle, address, block };
+}
+// size bytes of the lab's into that buffer
+export function thumbFill(lab, { address, block }, data) {
+  if (data.length > block) throw new RawFrameError(`S-RAWTHUMB: ${data.length} bytes do not fit MM's block of 0x${block.toString(16)}`);
+  if (!mapped(lab.sim, address) || !mapped(lab.sim, address + data.length - 1)) throw new RawFrameError(`S-RAWTHUMB: MM's block ${h8(address)}..${h8(address + data.length)} lies outside the lab's DRAM`);
+  lab.sim.write(address, data);
+}
+export function rawThumb(lab, shot, G, T) {
+  const sim = lab.sim, { handle, address, block } = thumbAt(lab, shot, G, T.thumb);
   // the size table's row 0 (the step's +36 cleared), T1 where the record's mode byte is 12 and T0 for every other value
   // (0x50538430: one compare, a still's 0 and a SH1 / SH2 shot's 1 alike, D)
   const mode = sim.read(shot.record + T.mode, 1)[0], row = sim.read(mode === WORK_MODE_T1 ? T.t1 : T.t0, 4), width = u16(row, 0), height = u16(row, 2);
   const data = thumbPattern(G, width, height);
   if (!width || !height || data.length > block) throw new RawFrameError(`S-RAWTHUMB: the thumbnail's ${width} x ${height} x ${PLANES} halfwords do not fit MM's block of 0x${block.toString(16)}`);
-  if (!mapped(sim, address) || !mapped(sim, address + data.length - 1)) throw new RawFrameError(`S-RAWTHUMB: MM's block ${h8(address)}..${h8(address + data.length)} lies outside the lab's DRAM`);
-  sim.write(address, data);
+  thumbFill(lab, { address, block }, data);
   return { handle, address, size: data.length, block, width, height };
 }

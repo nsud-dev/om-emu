@@ -11,8 +11,8 @@ import { callAt } from './facts-scan.mjs';
 // a target of a's paired calls that the pairs send to b at least twice in all (map.calls, map.ext entries)
 export const pairedTwice = (m) => { let n = 0; for (const k of m.values()) n += k; return n >= 2; };
 // whether an address lies in a build's DRAM, in both views (cached 0x60000000.., uncached 0xa0000000..), for a DRAM of
-// size bytes: the build's src/fw/board.mjs dram_size (512 MiB on the E143 family and the 0x60400020 bodies, 256 MiB on
-// E144; bin/port.mjs passes the size of the build the addresses are written against, a). At most 512 MiB, where the
+// size bytes: the build's src/fw/board.mjs dram_size (512 MiB on the E143 family and the 0x60400020 bodies, 384 MiB on
+// E144, E148 and E137, 256 MiB on their family's others; bin/port.mjs passes the size of the build the addresses are written against, a). At most 512 MiB, where the
 // cached view meets 0x80000000.
 export function dramTest(size) {
   if (!Number.isInteger(size) || size <= 0 || size > 0x20000000) throw new Error(`src/fw/place.mjs: DRAM size ${size} is not 1..512 MiB`);

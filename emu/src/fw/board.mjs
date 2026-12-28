@@ -327,7 +327,8 @@ export const FAMILIES = {
     // (dramSize), which left MM's bank 0 and the play module's buffer unbacked (docs/hle-gaps/4.3.md 4.3.14, 4.8.md 4.8.18)
     dram_size: 512 << 20,
     // which rule of src/fw/facts.mjs reads the bodies' dram_size: 'mm-bank0' (mmBank0, mmDramSize); the other families
-    // none ('gui': dramSize, the end of the GUI's first OSD bank)
+    // 'gui' (dramSize, the end of the GUI's first OSD bank), but for the bodies whose own board (src/fw/models.mjs)
+    // names 'mm-bank0'
     dram_rule: 'mm-bank0',
     // the live view's bank (MM's 0x0a: src/dev/bus.mjs, src/lab/display.mjs): five elements of 5568 x 2160 YC422 pixels
     // (the pool construction 0x50533dc1, D; src/fw/facts.mjs lvBank, which reads the same on E146 and E147)
@@ -468,7 +469,8 @@ export const FAMILIES = {
     // handler at level 5 (D, each body's image: test/test_cic_old.mjs driverForm); passive until a start
     cic: { base: 0x9B700000, irq: 145, layout: 'OLD' },
     // per body, read by src/fw/facts.mjs (coreByte; resetHead's library and preload rows; vectorPage: 0x6003xxxx on
-    // E144, 0x6041xxxx on the 0x60400020 bodies, X; dramSize: 256 MiB on E144, 512 MiB on the 0x60400020 bodies, X)
+    // E144, 0x6041xxxx on the 0x60400020 bodies, X; dramSize: 256 MiB at E144's
+    // base, 512 MiB on the 0x60400020 bodies, X; E144, E148 and E137 384 MiB by mmDramSize, X)
     core_byte: UNKNOWN, library: UNKNOWN, preload: UNKNOWN, vector_page: UNKNOWN, dram_size: UNKNOWN, lv_bank: UNKNOWN,
     // E143's scratch DRAM is dense E144 .bss (thousands of references in 0x620B..0x621B and 0x6231..0x6236): the
     // lab's scratch is a lab region outside the DRAM. The bodies at E144's base and at 0x60020020 load E143's scratch

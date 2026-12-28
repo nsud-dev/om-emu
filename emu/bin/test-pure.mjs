@@ -34,6 +34,7 @@
 // the imgpro unit's register file and fills (test_imgpro.mjs imgproUnits, S-IMGPRO) and the older boards' layout of it
 // (imgproOldUnits),
 // the RAW codec's register file (test_raw.mjs cicUnits, S-CIC; the older boards', test_cic_old.mjs cicOldUnits),
+// an .ORF's layout and the RAW frame's block on the older boards (test_orf_old.mjs orfUnits),
 // its stream (test_ciccodec.mjs),
 // the pipeline block, its codec and domain switch on the older boards (test_imgpipeold.mjs imgpipeOldUnits),
 // the serial NOR flash's read DMA (test_snor.mjs snorUnits, S-SNOR) and the fetch guard of the sections still to load
@@ -202,6 +203,7 @@ import { osdWrapUnits } from '../test/test_osdwrap.mjs';
 import { imgproUnits, imgproOldUnits } from '../test/test_imgpro.mjs';
 import { cicUnits } from '../test/test_raw.mjs';
 import { cicOldUnits } from '../test/test_cic_old.mjs';
+import { orfUnits } from '../test/test_orf_old.mjs';
 import { ciccodecUnits } from '../test/test_ciccodec.mjs';
 import { imgpipeOldUnits } from '../test/test_imgpipeold.mjs';
 import { snorUnits, stagedUnits } from '../test/test_snor.mjs';
@@ -498,6 +500,7 @@ report('the older boards\' imgpro unit: the fills and the linear copy by E144\'s
 report('the RAW codec\'s stream: strips by hand, round trips, refusals (S-CIC)', ciccodecUnits());
 report('the RAW codec\'s register file: a frame coded and decoded, the output limit, refusals (S-CIC)', cicUnits());
 report('the RAW codec\'s register file on the older boards: E142\'s start, handler and end, refusals (S-CIC)', cicOldUnits());
+report('an .ORF\'s layout and the RAW frame\'s block on the older boards: refusals before a write (S-JPEGENC, S-RAWFRAME)', orfUnits());
 report('the pipeline block, its codec and domain switch on the older boards: E144\'s decode, its bytes and end, refusals (S-IMGPIPEOLD)', imgpipeOldUnits());
 report('the serial NOR flash\'s read DMA: the driver\'s ten registers, the time, the bytes, IRQ 238, refusals (S-SNOR)', snorUnits());
 report('the fetch guard of the sections still to load (--loader native, H-LOADPHASE)', stagedUnits());

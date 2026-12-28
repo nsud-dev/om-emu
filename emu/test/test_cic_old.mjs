@@ -2,7 +2,10 @@
 // finding 189).
 //   cicOldUnits  (firmware-free) the register file under E142's driver's own accesses, in its order (the start
 //                0x50b9357a..0x50b93691, the handler 0x50b936ac, the end 0x50b93694): the end at the output limit, the
-//                status the handler takes for 0x8a10, IRQ 145, the full addresses, the end values 14 and 15. Controls:
+//                status the handler takes for 0x8a10, IRQ 145, the full addresses, the end values 14 and 15, no byte
+//                written and the decoder refused; then with the board's cic.encodes: the frame coded, status bit 2, its
+//                length and its strip, which decodes to the frame, a limit below that length bit 3 with no byte written,
+//                and the decoder refused as before. Controls:
 //                E143's own words (its registers +0x00c, +0x340, its end value 3) are refused there, E142's end value
 //                14 is refused on E143's layout, and an unknown layout does not build
 //   driverForm   (the image alone, any of the 16) the driver found once by its form; every offset its code names in the
@@ -11,7 +14,8 @@
 //   driverRun    (the body's firmware on a bare machine, any of the 16) the driver's own start, the unit's run, its
 //                handler and its end: the frame's status word 0x8a10, the accesses those of cicOldUnits. Controls: a
 //                run whose status is the end (bit 2) gives the length and the status 0, and with E143's layout in the
-//                unit's place the end's 14 stops the machine
+//                unit's place the end's 14 stops the machine. On E137, E144 and E148 (cic.encodes) the status word is 0
+//                with the coded length, and 0x8a10 with a limit below it
 //   rawPath      (E142's session) a RAW + JPEG picture records its .JPG with S-NOORF; then REC's own rec_raw_make_image
 //                (0x503d0d62) on a shot of TAKE's, the image library's encode skipped (as S-JPEGENC does): it starts the
 //                codec on the shot's Bayer buffer and then the library's unit 7 (S-IMGPRO at 0x9cb00000), which copies
@@ -24,6 +28,7 @@
 //                                                                         --path E142 alone)
 import { createMachine } from '../src/machine.mjs';
 import { Cic, LAYOUTS, RUN_NS } from '../src/dev/cic.mjs';
+import { decode } from '../src/dev/ciccodec.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { MODEL, IMAGE_BASE } from '../src/fw/model.mjs';
 import { BOARD } from '../src/fw/board.mjs';
@@ -37,10 +42,11 @@ const BASE = 0x9B700000, FULL = 0x8A10;
 // pixels; the source and the destination this test's own. The caller's block, by the depth's place in it: src, dst,
 // limit, w and h halfwords, the depth, 14 parameters, the status (E142); on the E118 family a pointer to a table of
 // lengths stands before w and the rows of a slice after h (E118 0x50503d6f..0x50503dfe; one slice: h)
-const FRAME = { src: 0x68000000, dst: 0x6A018C00, limit: 32481280, w: 5200, h: 3904, depth: 12 };
+const FRAME = { src: 0xA8000000, dst: 0xAA018C00, limit: 32481280, w: 5200, h: 3904, depth: 12 };
 // the coding's parameters (rec_raw_cic_start 0x50b933eb..0x50b93421), halfwords from the frame's +18
 const BLOCKS = { 16: { w: 12, params: 18, status: 48 }, 22: { table: 12, w: 16, slice: 20, params: 24, status: 54 } };
 const PARAMS = [0, 5, 0, 2, 5, 4, 3, 2, 3, 4, 7, 15, 12, 5];
+const NAMES = ['SepBitNum', 'ThPred', 'ImaginVal', 'Equation', 'RestCut', 'ThDiff', 'ThRunSm', 'KparaSm', 'ThKparaSm', 'KparaRo', 'ThKparaRo', 'KparaMax', 'MaxPrefix', 'RstLength'];
 // the start's writes for that frame, in the driver's order: [offset, value]
 const cols = FRAME.w / 20;
 const START = [[0x00, 2], [0x08, 508], [0x44, 0], [0x84, FRAME.src], [0x88, cols << 16 | cols], [0x8c, FRAME.dst], [0x90, 0], [0x94, FRAME.limit / 32],
@@ -48,36 +54,68 @@ const START = [[0x00, 2], [0x08, 508], [0x44, 0], [0x84, FRAME.src], [0x88, cols
   [0x104, FRAME.h << 16 | FRAME.w], [0x108, FRAME.h], [0x00, 0], [0x48, 1]];
 const END = [[0x00, 14], [0x00, 15]];
 
-export function cicOldUnits() {
-  const t = tester(), { ok } = t;
-  const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }), { intc, clock } = m.devices;
-  m.stderr = () => {};
-  // (on the machine this process builds: its own unit where the board has it at this base, else one beside E143's)
-  const own = m.devices.cic, u = own?.cfg.base === BASE ? own : new Cic(m, clock, intc, m.devices.bus, { base: BASE, irq: 145, layout: 'OLD' }), irq = () => intc.line[u.cfg.irq] === 1;
+// the bodies whose board has the encoder code (src/fw/models.mjs board.cic.encodes)
+const ENCODES = ['E137', 'E144', 'E148'];
+// (on the machine this process builds: its own unit where the board has it at this base, else one beside E143's)
+function oldUnit(encodes) {
+  const m = createMachine({ rom: new Uint8Array(0x100), insnLimit: 0 }), { intc, clock, bus } = m.devices, said = [];
+  m.stderr = (x) => said.push(String(x));
+  const own = m.devices.cic, u = own?.cfg.base === BASE ? own : new Cic(m, clock, intc, bus, { base: BASE, irq: 145, layout: 'OLD', encodes });
+  u.encodes = encodes;
   const wr = (o, v, w = 4) => u.write(o, v, w, false), rd = (o) => u.read(o, 4, false);
   const refused = (f) => { try { f(); return false; } catch (e) { return e === BUS; } };
-  ok(LAYOUTS.OLD.known.size === 28 && [...LAYOUTS.OLD.known].every((o) => LAYOUTS.OM1.known.has(o)) && LAYOUTS.OM1.known.size === 39, `28 registers, all among E143's 39 (${LAYOUTS.OLD.known.size}, ${LAYOUTS.OM1.known.size})`);
-  for (const [o, v] of START) wr(o, v);
-  const t0 = u.pending?.t_ns;
-  ok(u.runs === 1 && rd(4) === 0 && !irq(), 'the start runs, no status yet');
-  clock.advance(t0 + RUN_NS, false);
-  const g = u.log[0];
-  ok(irq() && g.src === FRAME.src && g.dst === FRAME.dst && g.limit === FRAME.limit && g.depth === 7 && g.blocks.join() === '260,260', `the run's frame: ${JSON.stringify(g)}`);
-  // the handler: status & enable, no error bit (496), the status cleared, the encoder's bits
-  const s = rd(4) & rd(8);
-  wr(4, 2047);
-  ok((s & 496) === 0 && (rd(0xc0) & 1) === 0 && (s & 8) === 8 && !irq() && rd(4) === 0, `the handler's bits ${s}: bit 3, its status ${hx(FULL)}; the line is low again`);
-  for (const [o, v] of END) wr(o, v);
-  ok(rd(0) === 15 && u.runs === 1, 'the end writes 14, then 15');
-  ok(refused(() => wr(0x0c, 1)) && refused(() => wr(0x340, 1)) && refused(() => rd(0x3c0)) && refused(() => wr(0, 3)), "(control) E143's words are refused: +0x00c, +0x340, +0x3c0, the end value 3");
-  if (own && own !== u) {
-    let k = 0;
-    try { own.write(0, 14, 4, false); } catch (e) { if (e === BUS) k = 1; }
-    ok(k === 1 && own.cfg.layout === 'OM1', "(control) E143's unit refuses 14");
+  const MARK = 64, mark = (at) => bus.write(at, new Uint8Array(MARK).fill(0x5a)), marked = (at) => { const b = new Uint8Array(MARK); bus.read(at, b); return b.every((v) => v === 0x5a); };
+  // the driver's start with some words changed, to the run's end; then the handler: status & enable, the status cleared
+  const start = (change = {}) => { for (const [o, v] of START) wr(o, change[o] ?? v); };
+  const end = () => { clock.advance(u.due, false); const irq = intc.line[u.cfg.irq] === 1, s = rd(4) & rd(8); wr(4, 2047); return { irq, s }; };
+  // a decoder's start on that layout: refused by name, nothing run and nothing written
+  const noDecoder = () => {
+    mark(FRAME.src); mark(FRAME.dst);
+    const runs = u.runs, no = refused(() => start({ [0xc0]: 1 }));
+    return no && /the decoder \(\+0x0c0 = 1\) is not modelled/.test(said.at(-1) ?? '') && u.runs === runs && u.due === Infinity && rd(4) === 0 && marked(FRAME.src) && marked(FRAME.dst);
+  };
+  return { m, own, u, intc, clock, bus, wr, rd, refused, mark, marked, start, end, noDecoder, irq: () => intc.line[u.cfg.irq] === 1 };
+}
+export function cicOldUnits() {
+  const t = tester(), { ok } = t;
+  {
+    const { m, own, u, intc, clock, wr, rd, refused, mark, marked, start, end, noDecoder, irq } = oldUnit(false);
+    ok(LAYOUTS.OLD.known.size === 28 && [...LAYOUTS.OLD.known].every((o) => LAYOUTS.OM1.known.has(o)) && LAYOUTS.OM1.known.size === 39, `28 registers, all among E143's 39 (${LAYOUTS.OLD.known.size}, ${LAYOUTS.OM1.known.size})`);
+    mark(FRAME.dst);
+    start();
+    ok(u.runs === 1 && rd(4) === 0 && !irq() && u.due === u.pending.t_ns + RUN_NS, 'the start runs, no status yet');
+    const { irq: high, s } = end(), g = u.log[0];
+    ok(high && g.src === FRAME.src && g.dst === FRAME.dst && g.limit === FRAME.limit && g.depth === 7 && g.blocks.join() === '260,260' && g.length === null, `the run's frame: ${JSON.stringify(g)}`);
+    ok((s & 496) === 0 && (rd(0xc0) & 1) === 0 && (s & 12) === 8 && !irq() && rd(4) === 0 && marked(FRAME.dst), `the handler's bits ${s}: bit 3, its status ${hx(FULL)}; the line is low again, no byte written`);
+    for (const [o, v] of END) wr(o, v);
+    ok(rd(0) === 15 && u.runs === 1, 'the end writes 14, then 15');
+    start({ [0xc4]: 5 });
+    ok(end().s === 8 && u.runs === 2, 'the encoder ends at the limit with a depth it could not code, too: no frame is read');
+    ok(noDecoder(), "the decoder's start is refused by name, nothing written");
+    ok(refused(() => wr(0x0c, 1)) && refused(() => wr(0x340, 1)) && refused(() => rd(0x3c0)) && refused(() => wr(0, 3)), "(control) E143's words are refused: +0x00c, +0x340, +0x3c0, the end value 3");
+    if (own && own !== u) {
+      let k = 0;
+      try { own.write(0, 14, 4, false); } catch (e) { if (e === BUS) k = 1; }
+      ok(k === 1 && own.cfg.layout === 'OM1', "(control) E143's unit refuses 14");
+    }
+    let why = '';
+    try { new Cic(m, clock, intc, m.devices.bus, { base: 0x9B710000, irq: 145 }); } catch (e) { why = e.message; }
+    ok(/layout undefined, want one of OM1, OLD/.test(why), `(control) a board with no layout: ${why}`);
   }
-  let why = '';
-  try { new Cic(m, clock, intc, m.devices.bus, { base: 0x9B710000, irq: 145 }); } catch (e) { why = e.message; }
-  ok(/layout undefined, want one of OM1, OLD/.test(why), `(control) a board with no layout: ${why}`);
+  {
+    const { u, bus, rd, mark, marked, refused, start, end, noDecoder } = oldUnit(true);
+    start();
+    const { irq, s } = end(), n = rd(0x140), strip = new Uint8Array(n);
+    bus.read(FRAME.dst, strip);
+    const px = decode(strip, { width: FRAME.w, height: FRAME.h, depth: FRAME.depth }, Object.fromEntries(NAMES.map((k, i) => [k, PARAMS[i]])));
+    ok(irq && (s & 508) === 4 && n > 0 && n === u.log[0].length && px.length === FRAME.w * FRAME.h && px.every((v) => v === 0), `cic.encodes: the handler's bits ${s}: bit 2, the length ${n}, whose strip is the frame of zeros`);
+    mark(FRAME.dst);
+    start({ [0x94]: 1 });
+    const low = end().s;
+    ok((low & 508) === 8 && u.log[1].length === null && marked(FRAME.dst), `cic.encodes: a limit of 32 bytes: the bits ${low}, bit 3, no byte written`);
+    ok(refused(() => start({ [0xc4]: 5 })), 'cic.encodes: a depth other than 12 bits is refused');
+    ok(noDecoder(), "cic.encodes: the decoder's start is refused as without it");
+  }
   return t;
 }
 
@@ -182,15 +220,30 @@ export async function driverRun() {
     ok(line() === 1, `${MODEL}: IRQ ${u.cfg.irq} at the run's end`);
     seen.length = 0;
     const b = run(D.handler, 0);
-    ok(b.ok && b.d0 === 1 && half(K.status) === FULL && line() === 0 && text(seen) === '+4=7ff', `${MODEL}: the driver's handler ${hx(0x50000000 + D.handler)} returns ${b.d0} and leaves the status ${hx(half(K.status))}: ${text(seen)}`);
-    seen.length = 0;
-    const c = run(D.end, 0);
-    ok(c.ok && text(seen) === text(END), `${MODEL}: the driver's end ${hx(0x50000000 + D.end)}: ${text(seen)}`);
-    // (control) the unit's other end: bit 2 and a length
-    run(D.start, FR);
-    u.due = Infinity; u.status = 4; u.regs[0x140 >> 2] = 12345678;
-    const d = run(D.handler, 0), n = m.dbgRead(FR + 8, 4);
-    ok(d.ok && half(K.status) === 0 && (n[0] | n[1] << 8 | n[2] << 16 | n[3] << 24) === 12345678, `(control) ${MODEL}: the status bit 2 with a length gives the status ${hx(half(K.status))}`);
+    ok(u.encodes === ENCODES.includes(MODEL), `${MODEL}: the board's encoder ${u.encodes ? 'codes' : 'ends at the limit'}`);
+    if (u.encodes) {
+      const length = () => { const n = m.dbgRead(FR + 8, 4); return n[0] | n[1] << 8 | n[2] << 16 | n[3] << 24; }, coded = u.log[0]?.length;
+      ok(b.ok && b.d0 === 1 && half(K.status) === 0 && coded > 0 && length() === coded && line() === 0 && text(seen) === '+4=7ff', `${MODEL}: the driver's handler ${hx(0x50000000 + D.handler)} returns ${b.d0} and leaves the status ${hx(half(K.status))}, the length ${length()} (the unit's ${coded}): ${text(seen)}`);
+      seen.length = 0;
+      const c = run(D.end, 0);
+      ok(c.ok && text(seen) === text(END), `${MODEL}: the driver's end ${hx(0x50000000 + D.end)}: ${text(seen)}`);
+      // a limit below the frame's length
+      m.dbgWrite(FR + 8, Uint8Array.from([32, 0, 0, 0]));
+      run(D.start, FR);
+      m.devices.clock.advance(u.due, false);
+      const d = run(D.handler, 0);
+      ok(d.ok && half(K.status) === FULL && u.log[1]?.length === null, `${MODEL}: a limit of 32 bytes: the handler leaves the status ${hx(half(K.status))}`);
+    } else {
+      ok(b.ok && b.d0 === 1 && half(K.status) === FULL && line() === 0 && text(seen) === '+4=7ff', `${MODEL}: the driver's handler ${hx(0x50000000 + D.handler)} returns ${b.d0} and leaves the status ${hx(half(K.status))}: ${text(seen)}`);
+      seen.length = 0;
+      const c = run(D.end, 0);
+      ok(c.ok && text(seen) === text(END), `${MODEL}: the driver's end ${hx(0x50000000 + D.end)}: ${text(seen)}`);
+      // (control) the unit's other end: bit 2 and a length
+      run(D.start, FR);
+      u.due = Infinity; u.status = 4; u.regs[0x140 >> 2] = 12345678;
+      const d = run(D.handler, 0), n = m.dbgRead(FR + 8, 4);
+      ok(d.ok && half(K.status) === 0 && (n[0] | n[1] << 8 | n[2] << 16 | n[3] << 24) === 12345678, `(control) ${MODEL}: the status bit 2 with a length gives the status ${hx(half(K.status))}`);
+    }
   }
   {
     const { u, run } = boot('OM1'), e = run(D.end, 0);

@@ -60,9 +60,9 @@ const MOVIE_TIME_ERRLOG = [0x39000903, 'the movie time query\'s frame rate is 0:
 // album. LV to the EVF on a movie in playback asks three times (E143, E146, E147, X)
 const ALBUM_ERRLOG = [0x0410800C, 'a movie\'s album is asked for: the album manager does not run (S-ALBM)'];
 
-// The start of the buffer the settings' text is written in and read from on E134, E139, E144 and E148 (the request
-// function's word, src/fw/facts-ui.mjs settingsText: 0xb0000000, 0xa754880 bytes; D), which is past the DRAM the lab
-// gives them (src/dev/bus.mjs busRanges; docs/hle-gaps/4.7.md 4.7.69). 4 MiB of it, a harness choice: the bodies' whole
+// The start of the buffer the settings' text is written in and read from on E134 and E139 (the request function's word,
+// src/fw/facts-ui.mjs settingsText: 0xb0000000, 0xa754880 bytes; D), which is past the DRAM the lab gives them (E144's
+// and E148's, at the same place, is in their DRAM since 2026-12-27, docs/hle-gaps/4.3.md 4.3.113; src/dev/bus.mjs busRanges; docs/hle-gaps/4.7.md 4.7.69). 4 MiB of it, a harness choice: the bodies' whole
 // texts are under 1 MiB (X); a longer one stops the session at the first byte past it
 const TEXT_BUFFER = [0xB0000000, 0xB0400000];
 
@@ -1072,7 +1072,8 @@ export const MODELS = {
     // three handlers (0x613e4cd2, 0x613e4cf2, 0x613e4d12: acknowledge +0x1020, +0xc18, +0x1c and set event-flag bits 1, 2, 4) on IRQs
     // 159, 160 and 161 at level 5; the C3D driver's clock and reset code (0x60cd1119..0x60cd1218) writes the page at +0x4000
     // (D, read in this body's run-time image). The device: src/dev/c3d.mjs
-    board: { family: 'E144', ...LENS_BOARD_E144, text_buffer: TEXT_BUFFER, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 }, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
+    // (its DRAM to the end of MM's bank 0's segment, not the family's rule: a shot's Bayer buffer is there, docs/hle-gaps/4.3.md)
+    board: { family: 'E144', dram_rule: 'mm-bank0', cic: { encodes: true }, ...LENS_BOARD_E144, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 }, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
   },
   E148: {
     name: 'OM-5 II', bin: 'OLY_E_148_1100_0000_0000.BIN', version: '1.1', res_block: 'blk017c0000.OE.0101.bin', checked: true,
@@ -1142,7 +1143,7 @@ export const MODELS = {
     // three handlers (0x613e4cd2, 0x613e4cf2, 0x613e4d12: acknowledge +0x1020, +0xc18, +0x1c and set event-flag bits 1, 2, 4) on IRQs
     // 159, 160 and 161 at level 5; the C3D driver's clock and reset code (0x60cd0df6..0x60cd0ef5) writes the page at +0x4000
     // (D, read in this body's run-time image). The device: src/dev/c3d.mjs
-    board: { family: 'E144', ...LENS_BOARD_E144, text_buffer: TEXT_BUFFER, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 }, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
+    board: { family: 'E144', dram_rule: 'mm-bank0', cic: { encodes: true }, ...LENS_BOARD_E144, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 }, stub_pages: [0x98800000, 0x98F20000, 0x9A200000, 0x9B800000, 0x9B801000, 0x9BC00000, 0x9BD00000, 0x98200000, 0x98600000, 0x98300000, 0x99E00000] },
     // through E144 (port_via): the map from E144 pairs 9.50M instructions with 41 conflicts, the one from E143 2.47M
     // with 66 (X: port.json port_via.map and map, bin/port.mjs), and the OM-5 it succeeds has the same main block size
     // and its resource block at the same file offset
@@ -1370,7 +1371,7 @@ export const MODELS = {
     // three handlers (0x611c64d2, 0x611c64f2, 0x611c6512: acknowledge +0x1020, +0xc18, +0x1c and set event-flag bits 1, 2, 4) on IRQs
     // 159, 160 and 161 at level 5; the C3D driver's clock and reset code (0x60c2890b..0x60c28a0c) writes the page at +0x4000
     // (D, read in this body's run-time image). The device: src/dev/c3d.mjs
-    board: { family: 'E144', c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 } },
+    board: { family: 'E144', dram_rule: 'mm-bank0', cic: { encodes: true }, c3d: { base: 0x9C200000, clock: 0x9C204000, irqs: { vg: 159, copy: 160, fill: 161 }, level: 5 } },
     // the image engine's jobs 0-10 (src/dev/fenykl/, host/dspjob.mjs). bank: the program table in the .BIN's block
     // 0x106, one 16-byte entry per job {flash address, size, 0, 0}, the flash address mapped to the block's body as
     // address - load - 0x20 (D; X: entry 8 placed at its program address runs as job 8's copy, test/test_fenykl.mjs).

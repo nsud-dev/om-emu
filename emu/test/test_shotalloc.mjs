@@ -37,6 +37,11 @@
 //                     the status 0 (S-JPEGENC's steps: set_status [0]); with --no-wb none of the three is in use, the
 //                     shot has no white-balance record and the set is skipped (no set_status). The default run passes
 //                     no rec_wb, so it pins the session's default (with OM_EMU_REC_WB unset)
+//   farBlockSession   (the same bodies, with the 20 pictures) one JPEG each with MM's bank 0 pool changed: the shot's Bayer
+//                     block starts below 2^32 and ends past it, so it lies outside the lab's memory: no frame is written
+//                     and the JPEG is recorded, byte for byte the one of an unchanged pool. Controls: a block that
+//                     starts past 2^32, whether its low 32 bits lie in the DRAM or not, and the handle 0 stop the session by
+//                     name with nothing on the card
 //   node emu/test/test_shotalloc.mjs [--session] [--dram 384] [--shots N] [--no-wb]  (OM_EMU_MODEL=E143 | E146 | E147)
 // Negative controls (X, 2026-11-14, E143): with the free taken out the second picture's shot is id 2 with other
 // handles and one entry stays in use (the checks of pictures 2.. fail); with H-SHOTALLOC taken out no picture has a
@@ -191,9 +196,59 @@ export async function shotAllocSession(shots = SHOTS) {
   return t;
 }
 
+const SIZE_32 = 2 ** 32;
+export async function farBlockSession() {
+  const t = tester(), { ok } = t;
+  const { MODEL } = await import('../src/fw/model.mjs');
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const { SdCard } = await import('../src/lab/sdcard.mjs');
+  const { openVolume } = await import('../refs/volume.mjs');
+  // a JPEG with bank 0's first region at base and its block size changed (null: as MM made them)
+  // and the shot's handle `on` further: {files, raw, why, frames: the RAW frames written, at: the last one's address}
+  const shot = async (base, on = 0, block = null) => {
+    const card = new SdCard(), out = { why: '', files: [], frames: 0 };
+    const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, debug_api: true, camapp: '1' },
+      { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => 100, card: { open: () => card, save() {} } });
+    try {
+      pl.open_session();
+      const { lab, storage } = pl.session, { sim } = lab, run = (inp) => { pl.run_input(inp); if (pl.error) throw pl.error; };
+      run({ type: 'token', token: 'WAIT:1500' });
+      const G = storage.rec.raw_geometry(), pool = sim.u32(G.banks + 4) >>> 0, { call } = lab, { write } = sim;
+      const put = (at, v) => sim.write(pool + at, Uint8Array.of(v, v >>> 8, v >>> 16, v >>> 24)), second = sim.u32(pool + 8) + sim.u32(pool + 12);
+      if (base !== null) put(8, base);
+      if (block !== null) put(12, block(second));
+      if (on) lab.call = function (fn, ...a) { const r = call.call(this, fn, ...a); return fn === G.bayer ? { ...r, d0: r.d0 + on } : r; };
+      const bytes = G.stride / 10 * 16 * G.height;
+      sim.write = function (a, b, ...more) { if (b.length === bytes) { out.frames += 1; out.at = a >>> 0; } return write.call(this, a, b, ...more); };
+      for (const inp of [{ type: 'key', id: 's1', action: 'down' }, { type: 'key', id: 's2', action: 'down' }, { type: 'token', token: 'WAIT:700' },
+        { type: 'key', id: 's2', action: 'up' }, { type: 'key', id: 's1', action: 'up' }, { type: 'token', token: 'WAIT:600' }]) run(inp);
+      out.raw = storage.rec.images.at(-1)?.raw;
+    } catch (e) { out.why = String(e?.message ?? e); } finally { try { pl.close_session(); } catch { /* stopped */ } }
+    const v = openVolume((lba, n) => card.read(lba, n)), dcim = v.find('DCIM');
+    for (const d of dcim ? v.list(dcim).filter((e) => e.dir && /^100/.test(e.name)) : []) for (const e of v.list(d)) if (/^P/.test(e.name)) out.files.push([e.name, Buffer.from(v.data(e).subarray(0, e.size))]);
+    return out;
+  };
+  const one = ({ files }) => files.length === 1 && files[0][0] === 'P1010001.JPG' && files[0][1], say = (r) => `${r.files.map(([n, b]) => `${n}, ${b.length} bytes`)}; ${r.frames} frames written${r.at ? ` at 0x${r.at.toString(16)}` : ''}${r.why ? `; ${r.why.slice(0, 260)}` : ''}`;
+  const plain = await shot(null), start = SIZE_32 - 0x10000, far = await shot(start), past = await shot(start, 1);
+  // the same start past 2^32 with a block size that brings its low 32 bits to MM's own second block, free DRAM
+  const cut = await shot(start, 1, (second) => SIZE_32 + second - start), zero = await shot(null, -1);
+  ok(one(plain) && plain.frames === 1 && plain.raw.address + plain.raw.size < SIZE_32 && !plain.raw.outside && !plain.why, `${MODEL}: a JPEG with MM's pool as it is: ${say(plain)}`);
+  ok(far.raw?.address === start && far.raw.address + far.raw.size > SIZE_32 && far.raw.outside === true && far.frames === 0, `${MODEL}: a Bayer block that starts below 2^32 and ends past it: ${JSON.stringify(far.raw)}, ${far.frames} frames written`);
+  ok(one(far) && one(plain) && one(far).equals(one(plain)) && !far.why, `${MODEL}: its JPEG is recorded, the same as with the pool as it is: ${say(far)}`);
+  ok(/is not block 2 of its pool's first region/.test(past.why) && !past.files.length && !past.frames, `${MODEL}: (control) a block that starts past 2^32 stops the JPEG by name: ${say(past)}`);
+  ok(/is not block 2 of its pool's first region/.test(cut.why) && !cut.files.length && !cut.frames, `${MODEL}: (control) and so does one whose low 32 bits lie in the DRAM: ${say(cut)}`);
+  ok(/Bayer handle 0x0, MM's address 0x00000000/.test(zero.why) && !zero.files.length && !zero.frames, `${MODEL}: (control) block 0 stops the JPEG by name: ${say(zero)}`);
+  return Object.assign(t, { said: [plain, far, past, cut, zero].map((r) => `${say(r)}; ${r.files.map(([, b]) => createHash('sha256').update(b).digest('hex').slice(0, 16))}`) });
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
   const s = await shotAllocSession();
   console.log(`H-SHOTALLOC over ${SHOTS} pictures (${s.model}${DRAM ? `, ${DRAM} MiB` : ''}${WB ? '' : ', H-RECWB off'}): ${s.checks - s.bad.length}/${s.checks}`);
   s.bad.forEach((x) => console.log('  ', x));
-  process.exit(s.bad.length ? 1 : 0);
+  const f = DRAM === null && WB && SHOTS === 20 ? await farBlockSession() : { bad: [], checks: 0 };
+  if (f.checks) console.log(`a JPEG whose Bayer block passes 2^32 (${s.model}): ${f.checks - f.bad.length}/${f.checks}`);
+  f.bad.forEach((x) => console.log('  ', x));
+  process.exit(s.bad.length || f.bad.length ? 1 : 0);
 }

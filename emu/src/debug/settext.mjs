@@ -36,8 +36,9 @@ export function settingsTextOp(lab, dbg, q, { hasNames, model }) {
   if (save === load) throw new BadRequest('settext: "save" (a list of sections) or "load" (a text)');
   let f;
   try { f = settingsText(lab.image); } catch (e) { throw new BadRequest(`settext: ${model}'s settings text is not read in its image: ${e.message}`); }
-  // the part of the buffer that is memory of the lab's: all of it where it starts in the DRAM, else the board's range
-  const room = Math.min(f.buffer[1], boardKnows('text_buffer') ? BOARD.text_buffer[1] - f.buffer[0] : Infinity);
+  // the part of the buffer that is memory of the lab's: to the DRAM's end where it starts in the DRAM (on E144 and E148
+  // it goes on past it), else the board's range
+  const room = Math.min(f.buffer[1], (boardKnows('text_buffer') ? BOARD.text_buffer[1] : 0xA0000000 + BOARD.dram_size) - f.buffer[0]);
   if (!hasNames) throw new BadRequest('settext: the setting names are in the camera\'s NAND, which this session does not have (src/lab/resnand.mjs)');
   const run = (fn, mem) => {
     const r = runCall(lab, dbg, callSpec({ fn, regs: { a0: 'scratch' }, scratch: 4, read: [['scratch', 4]], mem, restore: true, limit: TEXT_LIMIT }), { cap: TEXT_LIMIT });

@@ -37,7 +37,9 @@
 // 0x8a10, bit 2 the length); the E118 family's sums a length a slice from +0x140 on (0x50a92ff2..0x50a9301e), of which
 // its one caller has one (0x50503df5), so the words behind +0x140 stay unknown here.
 // On that layout nothing is coded: the encoder ends every run at the limit and the decoder is refused, as no session of
-// the lab's reaches either there.
+// the lab's reaches either there. The boards that say so (cic.encodes: E137, E144 and E148, whose RAW picture runs the
+// encoder, docs/hle-gaps/4.3.md 4.3.113) have it code as E143's, with the same 14 parameters their driver writes (D;
+// that the units' streams are the same is I, no camera file of such a body was compared); the decoder is refused there too.
 // Refused with a bus error at the start: a depth other than 12 bits (the packing of the others is not known), a
 // parameter the driver does not write, a frame or a strip off the bus's memory, a strip that is no stream of the
 // encoder's (what the error bits mean is not known); and an offset no operand of the driver names, a value of +0x000 it
@@ -59,7 +61,7 @@ const range = (lo, hi) => Array.from({ length: (hi - lo) / 4 + 1 }, (_, i) => lo
 const COMMON = [0x000, STATUS, ENABLE, 0x040, 0x044, GO, ...range(0x084, 0x094), ...range(0x0c0, 0x0e4), ...range(0x100, 0x108), 0x140, 0x16c, 0x180, 0x184];
 // a board's unit (cic.layout): every offset an absolute operand of its driver names (OM1 0x5101722a..0x510175d4, OLD
 // E142's 0x50b9357a..0x50b9379c), the values the driver writes to +0x000, the shift of the two addresses, and whether
-// its runs are coded here
+// its runs are coded here (on OLD the encoder's alone, where the board's cic.encodes says so)
 export const LAYOUTS = {
   OM1: { known: new Set([...COMMON, 0x00c, 0x010, ...range(0x340, 0x348), ...range(0x380, 0x388), ...range(0x3c0, 0x3c8)]), modes: [0, 2, 3], shift: 4, coder: true },
   OLD: { known: new Set(COMMON), modes: [0, 2, 14, 15], shift: 0, coder: false },
@@ -74,12 +76,13 @@ export const RUN_NS = 1e6;
 const RUNS_KEPT = 16;
 
 export class Cic {
-  // bus: the memory (src/dev/bus.mjs); cfg: the board's cic {base, irq, layout}
+  // bus: the memory (src/dev/bus.mjs); cfg: the board's cic {base, irq, layout, encodes}
   constructor(machine, clock, intc, bus, cfg) {
     this.m = machine; this.clock = clock; this.intc = intc; this.bus = bus;
     this.cfg = { base: cfg.base, irq: cfg.irq, layout: cfg.layout };
     this.L = LAYOUTS[cfg.layout];
     if (!this.L) throw new RangeError(`cic: the board's layout ${cfg.layout}, want one of ${Object.keys(LAYOUTS).join(', ')}`);
+    this.encodes = this.L.coder || cfg.encodes === true;
     this.regs = new Uint32Array(SIZE / 4);
     this.status = 0; this.enable = 0;
     this.written = new Set();          // the words written since the last start
@@ -127,7 +130,7 @@ export class Cic {
     const size = this.r(COLUMNS), raw = (this.r(RAW) << this.L.shift) >>> 0, strip = (this.r(STRIP) << this.L.shift) >>> 0;
     const run = { n: this.runs + 1, t_ns: this.clock.t, op, src: op === 'encode' ? raw : strip, dst: op === 'encode' ? strip : raw, limit: (this.r(LIMIT) << 5) >>> 0, depth: this.r(DEPTH), blocks: [size & 0xffff, size >>> 16], length: null };
     let out = null;
-    if (this.L.coder) {
+    if (op === 'encode' ? this.encodes : this.L.coder) {
       try { out = this.code(run); } catch (e) { if (e instanceof CicError) return e.message; throw e; }
       if (typeof out === 'string') return out;
     }

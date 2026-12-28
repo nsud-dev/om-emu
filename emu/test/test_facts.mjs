@@ -1759,7 +1759,7 @@ const GUI_FOUND = {
   E144: { stride: 1152, height: 768, banks: E144_BANKS, kind3: [0xAF3C3000, 1536] },
   E139: { stride: 1152, height: 768, banks: E144_BANKS, kind3: [0xAF270000, 1536] },
 };
-// MM's bank 0 pool construction (src/fw/facts.mjs mmBank0, the E143 family's dram_size rule mmDramSize: 512 MiB), as
+// MM's bank 0 pool construction (src/fw/facts.mjs mmBank0, for the dram_size rule mmDramSize), as
 // read (D: E143 0x50533ba4 `mov 0xa31f4e9c,a0; mov 0xb8000000,d0; mov 0x1ffec00,d1; mov 0,a1; call 0x5053733b`, bank
 // 1's `mov 256,a1` at 0x50533bdc; X: the bank table 0x606dc498's entry 0 holds that pool, +8 0xb8000000, +12
 // 0x1ffec00, in a live-view session; E146's and E147's sites by the rule, X, 2026-11-23)
@@ -1767,7 +1767,14 @@ const MM_BANK0_FOUND = {
   E143: { pool: 0xA31F4E9C, base: 0xB8000000, block: 0x1FFEC00, at: 0x50533BA4 },
   E146: { pool: 0xA31F4E58, base: 0xB8000000, block: 0x1FFEC00, at: 0x50510D83 },
   E147: { pool: 0xA31F5208, base: 0xB8000000, block: 0x1FFEC00, at: 0x5051FF0C },
+  // (D, the same construction)
+  E144: { pool: 0xA25EE060, base: 0xB0000000, block: 0x1F47600, at: 0x503EBD87 },
+  E148: { pool: 0xA263CE08, base: 0xB0000000, block: 0x1F47600, at: 0x503F0893 },
+  E137: { pool: 0xA25BB974, base: 0xB0000000, block: 0x1F47600, at: 0x503D5583 },
 };
+// the lab's DRAM on each of the 19 bodies in MiB: by MM's bank 0 on the six above, by the GUI's first bank on the others
+const DRAM_MIB = Object.fromEntries([[512, 'E143 E146 E147 E133 E130 E129 E132 E118 E120'], [384, 'E144 E148 E137'], [256, 'E139 E134 E142 E140 E125 E145 E122']]
+  .flatMap(([n, codes]) => codes.split(' ').map((c) => [c, n])));
 // MM's live-view bank 0x0a (board.lv_bank; src/fw/facts.mjs lvBank): the element's picture and base in each image, five
 // elements everywhere (D: E143 0x50533dc1, E144 0x503ebfa1; X: E144's, E139's and E130's own MM getter gives the first
 // element's address there in a session, docs/model-survey.md finding 169)
@@ -2378,7 +2385,9 @@ function factsRules(ok, not_run, part) {
     // the block's load address, from its index area (src/lab/resources.mjs)
     const resLoad = loadAddress(head(resFile, INDEX_READ));
     let got;
-    const searches = searchesOf(() => { try { got = readFacts({ img, family: FAMILIES[m.board.family], resLoad }); } catch (e) { got = e.message; } });
+    // (the family's board with the body's own dram_rule where it names one, as bin/port.mjs passes them)
+    const family = m.board.dram_rule ? Object.create(FAMILIES[m.board.family], { dram_rule: { value: m.board.dram_rule } }) : FAMILIES[m.board.family];
+    const searches = searchesOf(() => { try { got = readFacts({ img, family, resLoad }); } catch (e) { got = e.message; } });
     // the placed rules at the port's places (E143: its own; a model not ported yet: none), on the run-time image with
     // the preload rows read, as bin/port.mjs runs them (dialStore reads E125's word table there)
     const at = (v) => (code === 'E143' ? v : !PORTS[code] ? null : PORTS[code][v] === undefined ? v : PORTS[code][v]);
@@ -3349,8 +3358,9 @@ function factsRules(ok, not_run, part) {
     if (GUI_FOUND[code]) ok(same(got.gui, GUI_FOUND[code]), `${code}: gui ${hx(got.gui ?? got)}, found ${hx(GUI_FOUND[code])}`);
     if (MM_BANK0_FOUND[code]) {
       let mm; try { mm = mmBank0(img); } catch (e) { mm = e.message; }
-      ok(same(mm, MM_BANK0_FOUND[code]) && got.board?.dram_size === 512 << 20, `${code}: MM's bank 0 ${hx(mm)}, found ${hx(MM_BANK0_FOUND[code])}; dram_size ${hx(got.board?.dram_size)}, want 512 MiB`);
+      ok(same(mm, MM_BANK0_FOUND[code]), `${code}: MM's bank 0 ${hx(mm)}, found ${hx(MM_BANK0_FOUND[code])}`);
     }
+    ok(got.board?.dram_size === DRAM_MIB[code] * 2 ** 20 && (!FACTS[code] || FACTS[code].board.dram_size === got.board.dram_size), `${code}: dram_size ${hx(got.board?.dram_size)}, want ${DRAM_MIB[code]} MiB, ports.mjs ${hx(FACTS[code]?.board.dram_size)}`);
     if (LV_BANK_FOUND[code]) {
       // the ported body's board has what the rule reads; the controls: the picture's width moved off the element's size,
       // and the one construction gone, are each refused

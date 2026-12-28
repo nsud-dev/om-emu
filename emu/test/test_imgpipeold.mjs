@@ -162,7 +162,8 @@ export function imgpipeOldUnits() {
   return t;
 }
 
-export async function decodeSession() {
+// own: the view decode with the work buffer the body's own play module names, alone (E144)
+export async function decodeSession(own = null) {
   const t = tester(), { ok } = t;
   if (!boardKnows('imgpipeold')) { ok(false, `${MODEL}'s board has no such block`); return t; }
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -187,10 +188,10 @@ export async function decodeSession() {
     if (!camapp3) for (const a of [ATTACH_E143, IDS_E143]) lab.call(P[a], null, null, null, 200000);
     const w = (b, o, v, k) => { for (let i = 0; i < k; i++) b[o + i] = v >>> (8 * i); };
     const STREAM = 0xa8000000, dst = BOARD.lv_bank.base, pitch = 960, x = 40;
-    const decode = (file, fmt, sw, sh, dw, dh) => {
+    const decode = (file, fmt, sw, sh, dw, dh, work = 0xe4000000) => {
       bus.write(STREAM, file); bus.write(dst, new Uint8Array(2 * pitch * dh).fill(0x5a));
       const rq = new Uint8Array(120), blk = new Uint8Array(256);
-      for (const [o, v, k] of [[0, STREAM, 4], [8, fmt, 2], [10, (sw + 15) & ~15, 2], [12, sw, 2], [14, sh, 2], [16, sw, 2], [18, sh, 2], [24, sw >> 1, 2], [26, sh >> 1, 2], [28, 0xe4000000, 4], [36, 2 * sw * sh, 4],
+      for (const [o, v, k] of [[0, STREAM, 4], [8, fmt, 2], [10, (sw + 15) & ~15, 2], [12, sw, 2], [14, sh, 2], [16, sw, 2], [18, sh, 2], [24, sw >> 1, 2], [26, sh >> 1, 2], [28, work, 4], [36, 2 * sw * sh, 4],
         [64, dst, 4], [72, 770, 2], [74, pitch, 2], [76, dw, 2], [78, dh, 2], [80, x, 2], [82, 0, 2]]) w(rq, o, v, k);
       const at = lab.alloc(rq, 16);
       w(blk, 0, at, 4); w(blk, 4, at + 64, 4); blk[8] = 1; w(blk, 16, ALL, 4);
@@ -206,6 +207,14 @@ export async function decodeSession() {
       bus.read(dst, got); all.set(got.subarray(2 * x));
       return { issued, waited, line, powered, off: !p.on(0), got: all, left: got.subarray(0, 2 * x).every((b) => b === 0x5a), run: u.last() };
     };
+    // E144's lies inside its 384 MiB of DRAM, where the model does not write the decoded picture (A-IMGPIPEOLD-3): refused
+    // by name, not taken without a word. In a session of its own: the refusal is a fault that ends it
+    if (own !== null) {
+      let why = '';
+      try { decode(file422(1600, 1200), 1794, 1600, 1200, 640, 480, own); } catch (e) { why = String(e?.message ?? e); }
+      ok(why !== '' && said.includes(`the work buffer ${hx(own)} is on the lab's DRAM: not modelled (A-IMGPIPEOLD-3)`) && u.runs === 0, `${MODEL}: a decode with the body's own work buffer is refused by name: ${said || why || 'taken'}`);
+      return t;
+    }
     for (const [sw, sh, dw, dh] of [[1600, 1200, 640, 480], [1280, 960, 640, 480]]) {
       const file = file422(sw, sh);
       let r = {};
@@ -226,6 +235,8 @@ export async function decodeSession() {
   } finally { try { pl.close_session(); } catch { /* closed */ } }
   return t;
 }
+// the work buffer E144's play module names for a view decode (X, docs/model-survey.md finding 193)
+const E144_WORK = 0xb5f40600;
 // E143's addresses of the library's start, ported: the attach of its interrupts, the clear of its request ids, the issue
 const LIB = { ATTACH_E143: 0x5048C3A0, IDS_E143: 0x5048BA3A, ISSUE_E143: 0x5048F331 };
 async function expanded() {
@@ -241,5 +252,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const say = (name, r) => { console.log(`${name}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); fail += r.bad.length; };
   if (all || process.argv.includes('--units')) say('the older boards\' pipeline block, its codec and domain switch (S-IMGPIPEOLD)', imgpipeOldUnits());
   if (process.argv.includes('--session')) say(`the image library's own view decode on the older pipeline block (${MODEL})`, await decodeSession());
+  if (process.argv.includes('--session') && MODEL === 'E144') say('the view decode with E144\'s own work buffer', await decodeSession(E144_WORK));
   process.exit(fail ? 1 : 0);
 }

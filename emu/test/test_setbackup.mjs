@@ -73,10 +73,10 @@ export async function settextRule() {
   ok(f.kinds.length === (M === 'E147' ? 11 : 5) && has === f.kinds.length, `${M}: its kinds ${f.kinds.map(hx)}`);
   ok(J([...f.sections].sort()) === J([...want.sections].sort()), `${M}: the sections its reader knows: ${f.sections}`);
   ok(f.titles === !!want.titles, `${M}: its reader takes a title line: ${f.titles}`);
-  // the buffer is memory of the lab's: inside the DRAM, or from the start of the board's own range for it, which the bus
+  // the buffer is memory of the lab's: inside the DRAM (on E144 and E148 its first 128 MiB), or from the start of the board's own range for it, which the bus
   // takes between the DRAM and its window alone
   const { BOARD, boardKnows } = await import('../src/fw/board.mjs'), { busRanges } = await import('../src/dev/bus.mjs'), end = 0xA0000000 + BOARD.dram_size, own = boardKnows('text_buffer') ? BOARD.text_buffer : null;
-  ok(own ? f.buffer[0] >= end && own[0] === f.buffer[0] && own[1] <= f.buffer[0] + f.buffer[1] : f.buffer[0] + f.buffer[1] <= end, `${M}: the buffer ${hx(f.buffer[0])} is the lab's: DRAM to ${hx(end)}, its own range ${own?.map(hx)}`);
+  ok(own ? f.buffer[0] >= end && own[0] === f.buffer[0] && own[1] <= f.buffer[0] + f.buffer[1] : f.buffer[0] + (['E144', 'E148'].includes(M) ? 0x8000000 : f.buffer[1]) <= end, `${M}: the buffer ${hx(f.buffer[0])} is the lab's: DRAM to ${hx(end)}, its own range ${own?.map(hx)}`);
   if (own) ok(busRanges(BOARD.dram_size, { text_buffer: own }).some(([lo, hi]) => lo === own[0] && hi === own[1]) && [[end - 0x1000, end + 0x1000], [own[0], 0xB8001000], [own[0] + 4, own[1]]].every((x) => /settings text buffer .* is not/.test(thrown(() => busRanges(BOARD.dram_size, { text_buffer: x })) ?? '')), `${M}, control: a range over the DRAM, into the window or of no whole pages refused`);
   if (M !== 'E143') return t;
   const o = want.request - 0x50000000, patched = (g) => { const c = Uint8Array.from(img); g(c); return thrown(() => settingsText(c)); };

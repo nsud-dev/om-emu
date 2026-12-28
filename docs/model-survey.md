@@ -4158,7 +4158,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
    - rec_jpeg_make_image as a whole. (Closed by finding 197: the points in it are read, and all but the encoder runs.)
    - TAKE's shot table and fills on the family: the second form of takeExposure and takeFills (takeShot's: findings 192
      and 198). Without them RAW is not recorded: RAW alone is refused by name, RAW + JPEG writes its .JPG (S-NOORF,
-     finding 178).
+     finding 178). (RAW alone is since 2026-12-27 on E137, E144 and E148 under control camapp 3, `docs/hle-gaps/4.3.md`
+     4.3.113.)
    - Two cards on E139: a save mode other than 0 is refused as before (its packet has no RecordMediaMode, X at 1 and 3
      with one card).
    - Not driven: G-M with A-B (nine frames). (Driven on E145, E129 and E132: finding 186.)
@@ -5006,7 +5007,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
 
    No session runs this path: the library's unit 7 is started under control camapp 3 alone (H-IMGPROINIT, finding 188),
    and the shot has no frame. So no .ORF is written, S-NOORF stays, and a RAW + JPEG picture in a session is as before:
-   its .JPG and the sentence. There is no rec_raw_cic_error here: rec_raw_make_image does it itself and fills no border
+   its .JPG and the sentence. (Since 2026-12-27 RAW alone is recorded on E137, E144 and E148 under control camapp 3,
+   `docs/hle-gaps/4.3.md` 4.3.113.) There is no rec_raw_cic_error here: rec_raw_make_image does it itself and fills no border
    first.
 
    **Run.** `test_cic_old.mjs` units 8/8; form 4/4 and driver 8/8 on each of the 16 bodies, where the body's own start,
@@ -5023,7 +5025,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      S-RAWFRAME has no memory to fill. E143 had the same until its DRAM's size was read from MM's bank 0 (4.3.17). The
      other older bodies were not looked at.
    - Behind them: S-RAWFRAME's form on these bodies, the header maker `0x503d1087` (not run), REC_FILE's second file.
-   - The runs of this layout: the coder is there (4.3.91) and is not joined to it. The time of a run (A-CIC-1), as on
+   - (The runs of this layout: since 2026-12-27 the encoder codes on E137, E144 and E148, 4.3.113, where the status
+     `0x8a10` and the uncompressed way in the table above are the limit's alone. On the other 13 nothing is coded, as before.) The time of a run (A-CIC-1), as on
      E143. What `0x99f00000` switches is I.
 
 190. **Seven E143 addresses the map placed on the wrong function or word, now placed by rule** (2026-12-24,
@@ -5230,7 +5233,8 @@ A port considers the 936 32-bit hex literals of the lab's ported sources (`emu/s
      an enlargement (A `0x3041`), the picture's own size (A `0x3001`), 4:2:0, a stream in parts (+0x2a0c, the enable
      +0x084), a part of a picture. A picture of an odd size is refused too: 1067 rows were seen, with the centre of
      1066. So are the encode and REC's other jobs.
-   - A work buffer on the lab's DRAM is refused. E144's lies past it; where MM puts it on the bodies with 512 MiB was
+   - A work buffer on the lab's DRAM is refused. E144's lay past it, and lies inside it since 2026-12-27
+     (`docs/hle-gaps/4.3.md` 4.3.113); where MM puts it on the bodies with 512 MiB was
      not looked at.
    - The native play module on E144, E148 and E139, and with it S-PLAYSEQ, S-PLAYCOMP and S-PLAYVIEW there.
    - The E118 family's decode (`0x50486ba3`) and resize (`0x50486e7a`) and their block at `0x9e000000`.

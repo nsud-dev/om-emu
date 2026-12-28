@@ -544,8 +544,8 @@ export function guiCanvas(img) {
 // 0xb0000000 or, on E133, E130, E129, E132, E118 and E120, 0xc0000000 (X, the facts of the 17 ported bodies), whose
 // GUIs use DRAM above 384 MiB (E130's application start, with 384 MiB mapped, faulted in a word copy at 0x50b0c026
 // whose last destination was 0xbfc59440, and runs on with 512 MiB, X). The banks sit below it, the first one ending
-// there, on all 18 expanded images (X). Returns the size in bytes. On the E143 family (board dram_rule 'mm-bank0')
-// the lab's DRAM is read from MM's bank 0 instead (mmBank0, mmDramSize, below).
+// there, on all 18 expanded images (X). Returns the size in bytes. On the E143 family and on E144, E148 and E137
+// (board dram_rule 'mm-bank0') the lab's DRAM is read from MM's bank 0 instead (mmBank0, mmDramSize, below).
 
 // MM's bank 0 (the memory manager's first pool: MM kind 0, the still's Bayer and its kind-3 pair, docs/hle-gaps/4.3.md
 // 4.3.14): MM's init constructs each bank's pool with `mov POOL,a0; mov BASE,d0; mov BLOCK,d1; mov HANDLE,a1; call`
@@ -580,9 +580,11 @@ export function mmBank0(img) {
 // largest DRAM, src/core/mem.mjs DRAM_MAX). It holds bank 0's first four blocks (the shot's handles 1..3 end at
 // 0xbdffc400, X) and the play module's buffer 0xbc857f00 on E146 and E147 (X, docs/hle-gaps/4.8.md 4.8.18). MM's banks
 // reach much further (bus 0x08000000.. and 0xc0000000..0xff0d9c00, X: 4.3.14), so the camera's DRAM is larger (I):
-// this is the part the CPU's uncached view and the window's reset segment show, not the camera's size. Throws where
-// bank 0 lies below the GUI's banks' end (dramSize; E143 family: both 0xb8000000) or its first block crosses the
-// segment's end. Returns the size in bytes.
+// this is the part the CPU's uncached view and the window's reset segment show, not the camera's size. E144, E148 and
+// E137: bank 0 at 0xb0000000 in blocks of 0x1f47600 bytes (D), so 0xa0000000..0xb8000000, 384 MiB, by the same rule
+// (I: that board has no window, and the segment's end is the lab's choice there too). Throws where bank 0 lies below
+// the GUI's banks' end (dramSize; E143 family: both 0xb8000000) or its first block crosses the segment's end. Returns
+// the size in bytes.
 const BUS_SEGMENT = 2 ** 27;
 export function mmDramSize({ base, block }, gui) {
   const end = (Math.floor(base / BUS_SEGMENT) + 1) * BUS_SEGMENT;

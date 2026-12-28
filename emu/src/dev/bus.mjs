@@ -57,8 +57,8 @@ let watches = 0;                              // (not the bus's: a machine resto
 //               image library's addresses do not (I). On E143 the play banks lie over its last two blocks
 //   gnd_pool    [first, end): MM's pool of Live GND's two composed frames after the noise reduction (E146, E147;
 //               4.3.106). It lies over hires_pool, on E146 past its end
-//   text_buffer [first, end): the start of the buffer of the settings' text, where it lies past the bus DRAM (E134, E139,
-//               E144, E148; docs/hle-gaps/4.7.md 4.7.69). The CPU takes it by its own address: a region of its own (Bus)
+//   text_buffer [first, end): the start of the buffer of the settings' text, where it lies past the bus DRAM (E134, E139;
+//               docs/hle-gaps/4.7.md 4.7.69). The CPU takes it by its own address: a region of its own (Bus)
 //   learning    [first, end): the learning data of MDET's kind, which CPU 3 loads from the NAND (src/lab/mdet.mjs;
 //               docs/hle-gaps/4.3.md 4.3.99); it meets no other range
 export function busRanges(dram, { play_banks = null, edit_pool = null, lv_bank = null, view_bank = null, work_pool = null, hires_pool = null, still_pool = null, raw_bank = null, gnd_pool = null, text_buffer = null, learning = null } = {}) {

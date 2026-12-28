@@ -84,7 +84,8 @@ import {
 // E143's shape, or undefined where the trace table, the receive or a part is not found in its shape; throws for a
 // trace table, a receive, a traced function, a template copy or a date set found twice.
 const REC_TRACE_HEAD = 'ERROR TRACE ID', REC_TRACE_NEXT = 'rec_main', REC_FILE_SOURCE = 'rec_file.c', REC_DUMP_FIELD = 'pExifParam ';
-const REC_ENTRY_TRACE = 0x3100, REC_POST_TRACE = 0x1002, REC_TRACE_GAP = 16, REC_FN_SPAN = 0x100, REC_TASK_SPAN = 0x100;
+export const REC_ENTRY_TRACE = 0x3100, REC_FN_SPAN = 0x100;
+const REC_POST_TRACE = 0x1002, REC_TRACE_GAP = 16, REC_TASK_SPAN = 0x100;
 const REC_FIELDS = { pExifParam: 4, HandleTarget: 4, BuffAddr1: 4, BuffSize1: 4, HeaderSize: 4, Status: 2, Mode: 2, Media: 2,
   Media2: 2, RecordDevice: 2, ImgAspect: 1, Free: 1, FileType: 1 };
 const REC_WIDTH = { 0: 4, 4: 1, 6: 2 };
@@ -103,7 +104,7 @@ const CLOCK_UNSET = [0x2c, null, null, 0xf8, 0x72, 0x08];
 // follows a table of pointers on E134, E137 and E125 (body offsets 0x53c170, 0x51e354, 0x533288, D), so what stands
 // before it is not asked: the entry after it, {"rec_main", 2}, tells the table from iseq's.
 const recTraceScans = new WeakMap();
-function recTraceScan(img, rule) {
+export function recTraceScan(img, rule) {
   if (recTraceScans.has(img)) return recTraceScans.get(img);
   const { base } = imageBase(img), D = (o) => h8(0x50000000 + o), u16 = (o) => img[o] | img[o + 1] << 8;
   const text = (o) => { let e = o; while (img[e]) e++; return String.fromCharCode(...img.subarray(o, e)); };
@@ -162,7 +163,7 @@ function recTraceSites(img, scan, name, kind) {
 }
 // The function that holds REC's trace of name with kind K's high half (its entry's offset), undefined where the name
 // or its trace is not found; throws for a trace in two functions.
-function recTraced(img, scan, rule, name, kind) {
+export function recTraced(img, scan, rule, name, kind) {
   if (!scan.ids.has(name)) return undefined;
   const fns = new Set(recTraceSites(img, scan, name, kind).map((t) => entryOf(img, t, REC_FN_SPAN)));
   if (fns.size > 1 || fns.has(undefined)) throw new Error(`${rule}: the trace of "${name}" in ${fns.size} functions, want one`);
@@ -378,8 +379,9 @@ export function recFile(img, kcb) {
 // 0x5051ee03 and the rest at docs/hle-gaps/4.3.md 4.3.5; the encode's points D on E146: 0x5051ff50, 0x50484597,
 // 0x5051f653, 0x5051ff9a, 0x50520568). Returns the parts in REC_IMAGE_E143's shape; throws where a part is not found
 // in its shape or is found twice.
-const REC_IMAGE_SPAN = 0x200, REC_RECV_SPAN = 0x20, REC_SHARED_SPAN = 0x200, IMGPRO_UNITS_SPAN = 0x200, REC_HANDLER_SPAN = 0x200;
-const REC_PARAM_SPAN = 0x900, IMGPRO_GETTER = 7;
+export const REC_IMAGE_SPAN = 0x200, REC_PARAM_SPAN = 0x900;
+const REC_RECV_SPAN = 0x20, REC_SHARED_SPAN = 0x200, IMGPRO_UNITS_SPAN = 0x200, REC_HANDLER_SPAN = 0x200;
+const IMGPRO_GETTER = 7;
 const REC_SET_TEST = [0x82, 0x89, 0x1d, 0xa5, 0x00, 0xc8];
 const REC_TASK_OPEN = [0xcf, 0xf0, 0xfa, 0xfe, null, null, 0x31, 0x50, 0x80, 0xfc];
 const REC_BRACKET = [0xfc, 0x62, null, null, null, null, 0xa0, 0x00, 0xc9, null, 0xfc, 0x62, null, null, null, null, 0xa0, 0x00,

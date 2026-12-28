@@ -143,7 +143,8 @@ adds or reorders them rebuilds every direct map, from the memo of its searches i
 - **RAW.** The .ORF on E143, E146 and E147 has the firmware's header and S-RAWFRAME's frame, compressed as the camera
   does it (S-CIC, 4.8.36, 4.8.39, 4.3.91). Next: REC's development of a RAW file, at which playback's RAW edit and Image
   Overlay stop by name. The .ORF on the other bodies is open too (findings 178, 189: the image library's unit 7 and the
-  shot's frame in the lab's DRAM come first); E137, E144 and E148 are offered in issue 44.
+  shot's frame in the lab's DRAM come first); on E137, E144 and E148 a RAW picture alone is recorded under control camapp 3
+  (4.3.113), RAW + JPEG's .ORF is open.
 - **REC_IMAGE's task** runs on all 19 bodies (findings 177, 186, 196), so a WB or ISO bracket records every frame, and
   only the encoder of rec_jpeg_make_image is stood in (finding 197). Open: RAW + JPEG with a bracket on the 16, G-M and
   nine-frame brackets on the last ten.

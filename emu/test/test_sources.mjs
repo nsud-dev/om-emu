@@ -61,9 +61,9 @@ export async function sourcesUnits() {
     ok(pictureSource(['S-CARD', ...list]) === want, `a picture ${what}: ${pictureSource(['S-CARD', ...list])}`);
   }
   ok(pictureSource(undefined) === '', 'no sentence without a list');
-  // a RAW + JPEG picture where the body makes no .ORF: said after the JPEG's sentence, and only there
+  // a RAW + JPEG picture where the lab makes no .ORF beside a JPEG: said after the JPEG's sentence, and only there
   const noOrf = pictureSource([...INPUTS, 'S-NOORF']);
-  ok(noOrf === `${pictureSource(INPUTS)} ${SOURCES.no_orf}` && /makes no \.ORF on this body/.test(noOrf) && !/\.ORF/.test(pictureSource(INPUTS)) && pictureSource(['S-NOORF']) === '', `a RAW + JPEG picture without its .ORF: ${noOrf.slice(-90)}`);
+  ok(noOrf === `${pictureSource(INPUTS)} ${SOURCES.no_orf}` && /\.ORF of a RAW \+ JPEG picture is missing: the lab makes no \.ORF beside a JPEG on this body/.test(noOrf) && !/\.ORF/.test(pictureSource(INPUTS)) && pictureSource(['S-NOORF']) === '', `a RAW + JPEG picture without its .ORF: ${noOrf.slice(-90)}`);
   // a High Res Shot in a session with a RAW picture: what its .ORF and .ORI hold, said after the .ORF's sentence and not for
   // a JPEG alone
   const high = pictureSource([...RAW, 'S-HIRESCOMP']);
