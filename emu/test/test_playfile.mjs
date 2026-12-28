@@ -12,13 +12,16 @@
 //                    arrows with no picture on the card, and the sizes INFO reads for pictures nothing has shown yet;
 //                    after it, where PER_ROTATE runs, shots with the camera on its side: the file's Orientation says
 //                    so, and PLAY shows them as taken, and upright with the camera level
-//   node emu/test/test_playfile.mjs --units | [--out DIR]   (the session; DIR: every frame compared, as a PNG)
+//                    raw: the same session with each copied file as the preview of a raw file (rawFile), whose own
+//                    Orientation and size are the ones that count; then a session with a damaged raw file and a JPEG under
+//                    a RAW picture's name: grey in PLAY, with the reason, and in the index view
+//   node emu/test/test_playfile.mjs --units | [--raw] [--out DIR]   (the session; DIR: every frame compared, as a PNG)
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { cameraPhoto } from '../web/photo.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
 import { readExif, jpegSegments } from '../refs/exif.mjs';
-import { exifOrientation, jpegFrame, turnFrame, cellSize, PlayPictures } from '../src/lab/playpic.mjs';
+import { exifOrientation, rawPreview, jpegFrame, turnFrame, cellSize, PlayPictures } from '../src/lab/playpic.mjs';
 import { encodeJpeg } from './test_playphoto.mjs';
 
 // a picture no turn or mirror maps on itself: Y a ramp in x and y with a bright corner upper left and a dark one upper
@@ -42,11 +45,28 @@ function withOrientation(bytes, n) {
 }
 // the file called progressive, which no baseline decoder takes: its SOF0 a SOF2
 function progressive(bytes) { const b = Uint8Array.from(bytes); b[jpegSegments(b).find((s) => s.marker === 0xC0).at + 1] = 0xC2; return b; }
+// a raw file as the cameras lay its tags out: IFD0 with the Orientation and the Exif IFD, its maker note (head: whose, and
+// where its IFD starts), there the CameraSettings (0x2020: the preview's valid, start and length) and the ImageProcessing
+// (0x2040: the picture's size), then the preview, then image data no one reads here. more: tags given otherwise
+export function rawFile(jpeg, orientation, [w, h], { le = true, head = 'OM SYSTEM\0\0\0', valid = 1, more = {}, data = 64 } = {}) {
+  const NOTE = 60, at = head.length + 4, cam = at + 30, img = cam + 42, pre = img + 30, b = new Uint8Array(NOTE + pre + jpeg.length + data).fill(0x55), v = new DataView(b.buffer);
+  const text = (o, t) => [...t].forEach((c, k) => { b[o + k] = c.charCodeAt(0); });
+  const ifd = (o, rows) => { v.setUint16(o, rows.length, le); rows.forEach(([tag, type, n, x], k) => { const e = o + 2 + 12 * k; v.setUint16(e, tag, le); v.setUint16(e + 2, type, le); v.setUint32(e + 4, n, le); if (type === 3) { v.setUint32(e + 8, 0, le); v.setUint16(e + 8, x, le); } else v.setUint32(e + 8, x, le); }); v.setUint32(o + 2 + 12 * rows.length, 0, le); };
+  text(0, le ? 'II' : 'MM'); v.setUint16(2, 0x4F52, le); v.setUint32(4, 8, le);
+  ifd(8, [[0x112, 3, 1, orientation], [0x8769, 4, 1, 38]]);
+  ifd(38, [[more.note ?? 0x927C, 7, pre + jpeg.length, NOTE]]);
+  text(NOTE, head + (le ? 'II' : 'MM')); v.setUint16(NOTE + at - 2, 4, le);
+  ifd(NOTE + at, [[more.camera ?? 0x2020, 13, 1, cam], [0x2040, 13, 1, img]]);
+  ifd(NOTE + cam, [[0x100, 4, 1, valid], [0x101, 4, 1, more.start ?? pre], [0x102, 4, 1, jpeg.length]]);
+  ifd(NOTE + img, [[0x614, 4, 1, w], [0x615, 4, 1, h]]);
+  b.set(jpeg, NOTE + pre);
+  return b;
+}
 const photo = (w, h, s) => cameraPhoto(encodeJpeg(w, h, cornerPicture(w, h), s, 4), { date: '2026:12:23 10:20:30' }).bytes;
 // clockwise quarter turns that show an Orientation upright (CP-3451 4.6.4), and a decoded picture's pixel [Y, Cb, Cr]
 // at (u, v), each 0 .. 1 of the picture turned by q
 const UPRIGHT = { 1: 0, 6: 1, 3: 2, 8: 3 };
-function pixelAt(d, q, u, v) {
+export function pixelAt(d, q, u, v) {
   const [a, b] = q === 0 ? [u, v] : q === 1 ? [v, 1 - u] : q === 2 ? [1 - u, 1 - v] : [1 - v, u];
   return d.components.map((c) => c.samples[Math.min(c.height - 1, Math.floor(b * c.height)) * c.width + Math.min(c.width - 1, Math.floor(a * c.width))]);
 }
@@ -104,6 +124,11 @@ export function playFileUnits() {
   const changed = cell('B'), scene = cell('C', { release: 1, size: [96, 64] }, 'own'), dark = cell('C', { release: 1, size: [96, 64] });
   ok(J(changed.frame.slice(0, 2)) === '[26,40]' && page.decodes === 3 && J(scene.frame) === '[60,40,"own"]' && !dark.frame && !!dark.why, `another file, a scene, none: ${J([changed.frame.slice(0, 2), scene, dark])}`);
   ok(J([cellSize([1600, 1200], [172, 129], 1), cellSize([1600, 1200], [344, 129], 0.5), cellSize([1200, 1600], [172, 129], 0.75)]) === '[[172,129],[344,129],[130,129]]', `cells on square, half and three quarter pixels: ${J([cellSize([1600, 1200], [172, 129], 1), cellSize([1600, 1200], [344, 129], 0.5), cellSize([1200, 1600], [172, 129], 0.75)])}`);
+  // a raw file whose preview has the picture's shape, and one whose has not: a capture then keeps the lab's frame
+  const shapes = [[192, 128], [191, 128], [192, 144]].map((n) => { card.bytes = rawFile(base, 1, n); return pictures.shown(img, false, 1); });
+  const kept = pictures.shown({ ...img, release: 2, size: [4, 2], drawn: [4, 2] }, false, 1);
+  ok(J(shapes.map((p) => p.size)) === '[[192,128],[191,128],null]' && J(shapes[0].scale) === '[0.5,0.5]' && /preview of 96 x 64 has not the shape/.test(shapes[2].why) && kept.frame === 'own' && J([kept.size, kept.scale]) === '[[4,2],[1,1]]' && /not the shape/.test(kept.why),
+    `the previews' shapes: ${J(shapes.map((p) => [p.size, p.why]))}, a capture ${J([kept.size, kept.scale, kept.why])}`);
   // one pixel high: a frame as it lies, none on its side (no pair of pixels is left of its width)
   const line = cameraPhoto(encodeJpeg(16, 8, cornerPicture(16, 8), [2, 2], 4)).bytes, low = [1, 3, 6, 8].map((n) => {
     const b = withOrientation(line, n), sof = jpegSegments(b).find((s) => s.marker === 0xC0).at;
@@ -115,6 +140,48 @@ export function playFileUnits() {
   const why = [];
   for (const b of [progressive(base), withOrientation(base, 2), base.subarray(0, 900), Uint8Array.of(1, 2, 3)]) { card.bytes = b; why.push(pictures.shown(img, false, 1)); }
   ok(why.every((p) => !p.frame && p.why) && /Orientation is 2/.test(why[1].why) && new Set(why.map((p) => p.why)).size === 4, `progressive, mirrored, cut short, no JPEG: ${J(why.map((p) => p.why))}`);
+  // a raw file: its preview by its tags, in both byte orders and with both maker notes' heads, turned by the file's own
+  // Orientation, not the preview's, and with the picture's size; what it lacks is said
+  const six = withOrientation(base, 6), raws = [{}, { le: false }, { head: 'OLYMPUS\0' }, { le: false, head: 'OLYMPUS\0' }].map((o) => rawFile(base, 6, [5184, 3456], o));
+  const previews = raws.map((b) => { card.bytes = b; const r = rawPreview(b), p = pictures.shown(img, false, 1); return [Buffer.compare(r.bytes, base), r.orientation, p.size, p.quarters, p.frame.slice(0, 2)]; });
+  ok(previews.every((r) => J(r) === '[0,6,[5184,3456],1,[64,96]]') && rawPreview(six) === null && rawPreview(Uint8Array.of(0x49, 0x49, 1, 0)) === null, `the previews of four raw files: ${J(previews)}`);
+  const lacks = [[{ more: { note: 0x927D } }, /without a maker note/], [{ head: 'OLYMP\0\x01\0' }, /another head/], [{ more: { camera: 0x2021 } }, /no CameraSettings/], [{ valid: 0 }, /no valid preview/], [{ more: { start: 1e6 } }, /past its/], [{}, /no size/, [65536, 3456]], [{}, /no size/, [5184, 0]]]
+    .map(([o, want, size = [5184, 3456]]) => { card.bytes = rawFile(base, 1, size, o); const p = pictures.shown(img, false, 1); return !p.frame && want.test(p.why) ? null : p.why ?? 'a picture'; });
+  card.bytes = raws[0].subarray(0, 90);
+  const cut = pictures.shown(img, false, 1);
+  const widest = rawPreview(rawFile(base, 1, [65535, 65535])).size;
+  ok(lacks.every((x) => x === null) && !cut.frame && /maker note ends at \d+, past its 90 bytes/.test(cut.why) && J(widest) === '[65535,65535]', `raw files without the form: ${J([lacks, cut.why, widest])}`);
+  // a damaged raw file selects no other bytes: two JPEGs told apart by their pixels, the first the preview, the second
+  // behind the maker note; each damage on its own is refused by name and shows nothing (Orientation 6 would turn it)
+  const [one, two] = [100, 200].map((n) => encodeJpeg(96, 64, [n, 128, 128].map((c) => new Uint8Array(96 * 64).fill(c)), [2, 1], 4)), behindNote = 60 + 118 + one.length;
+  const damaged = (change) => { const b = rawFile(one, 6, [5184, 3456], { data: two.length }), v = new DataView(b.buffer); b.set(two, behindNote); change({ u16: (o, n) => v.setUint16(o, n, true), u32: (o, n) => v.setUint32(o, n, true) }); return b; };
+  const seen = (b, more = {}) => { card.bytes = b; const p = pictures.shown({ ...img, ...more }, false, 1); return !p.frame ? p.why : p.frame === 'own' ? 'own' : [p.frame[2][0][0], p.quarters].join(); };
+  // (rawFile's entries, by the byte each begins at)
+  const AT = { orientation: 10, exif: 22, note: 40, camera: 78, image: 90, valid: 108, start: 120, length: 132, width: 150, height: 162 }, second = behindNote - 60;
+  const undamaged = [seen(damaged(() => {})), seen(damaged(({ u16 }) => u16(AT.orientation, 0x113))), seen(damaged(({ u16 }) => { u16(AT.camera + 2, 4); u16(AT.image + 2, 4); }))];
+  ok(J(undamaged) === '["100,1","100,0","100,1"]', `a raw file with a second JPEG, one without an Orientation, one with LONG offsets: the first luma and the turns ${J(undamaged)}`);
+  const damages = [
+    ['no value for the start, its field the second JPEG', ({ u32 }) => { u32(AT.start + 4, 0); u32(AT.start + 8, second); }, /tag 0x101 is 0 of the type 4/],
+    ['two values for the start', ({ u32 }) => u32(AT.start + 4, 2), /tag 0x101 is 2 of the type 4/],
+    ['a start that is text', ({ u16, u32 }) => { u16(AT.start + 2, 2); u32(AT.start + 8, second); }, /tag 0x101 is 1 of the type 2/],
+    ['the second JPEG, behind the note, as the start', ({ u32 }) => u32(AT.start + 8, second), /preview ends at \d+, past its maker note's end/],
+    ['no value for the length', ({ u32 }) => u32(AT.length + 4, 0), /tag 0x102 is 0/], ['no value for the valid flag', ({ u32 }) => u32(AT.valid + 4, 0), /tag 0x100 is 0/],
+    ['no value for the width', ({ u32 }) => u32(AT.width + 4, 0), /tag 0x614 is 0/], ['a height of the type 5', ({ u16 }) => u16(AT.height + 2, 5), /tag 0x615 is 1 of the type 5/],
+    ['two widths', ({ u16 }) => u16(AT.height, 0x614), /tag 0x614 twice, not the same/],
+    ['one width twice and no height', ({ u16, u32 }) => { u16(AT.height, 0x614); u32(AT.height + 8, 5184); }, /no size of a picture \(5184 x \)/],
+    ['two starts', ({ u16, u32 }) => { u16(AT.valid, 0x101); u32(AT.valid + 8, second); }, /tag 0x101 twice, not the same/],
+    ...[['IFD0', 8], ['the Exif IFD', 38], ["the maker note's", 76], ['CameraSettings', 106], ['ImageProcessing', 148]].map(([what, o]) => [`65535 entries in ${what}`, ({ u16 }) => u16(o, 65535), /has 65535 entries, past the end/]),
+    ['CameraSettings behind the note', ({ u32 }) => u32(AT.camera + 8, second + 1000), /past the end of its room|ends inside its tags/],
+    ['a maker note of 6 bytes', ({ u32 }) => u32(AT.note + 4, 6), /past the end of its room/], ['one of 4', ({ u32 }) => u32(AT.note + 4, 4), /maker note is 4 of the type 7/],
+    ['one of 2^32 - 1', ({ u32 }) => u32(AT.note + 4, 0xFFFFFFFF), /maker note ends at \d+, past its/], ['one that is text', ({ u16 }) => u16(AT.note + 2, 2), /of the type 2, not bytes/],
+    ['one that ends before its preview does', ({ u32 }) => u32(AT.note + 4, 200), /preview ends at/],
+    ['an Orientation of the type 4', ({ u16 }) => u16(AT.orientation + 2, 4), /tag 0x112 is 1 of the type 4/], ['no value for it', ({ u32 }) => u32(AT.orientation + 4, 0), /tag 0x112 is 0/],
+    ['an Exif offset of the type 3', ({ u16 }) => u16(AT.exif + 2, 3), /tag 0x8769 is 1 of the type 3/],
+  ].map(([what, change, why]) => { const x = seen(damaged(change)); return why.test(x) ? null : `${what}: ${x}`; }).filter((x) => x !== null);
+  ok(damages.length === 0, `damaged raw files: ${J(damages)}`);
+  // a JPEG under a RAW picture's name, or listed as one: refused; a capture keeps the lab's own frame; a JPEG's name shows it
+  const named = [[{ path: 'A:\\DCIM\\100OMSYS\\P1010001.ORF' }], [{ kind: 3 }], [{ kind: 3, release: 2, size: [4, 2] }], [{ kind: 1 }]].map(([more]) => seen(one, more));
+  ok(named.slice(0, 2).every((x) => /RAW picture whose file is no raw file/.test(x)) && J(named.slice(2)) === '["own","100,0"]', `a JPEG as a RAW picture's file: ${J(named)}`);
   return { checks, bad };
 }
 
@@ -127,7 +194,7 @@ const ZOOM_KEYS = { E145: 'zoom_up', E129: 'zoom_up', E132: 'zoom_up', E133: 'cu
 const SIZE_AT = 16;
 // the display where no picture is (X, E143's native module)
 const GREY = 0x0B, NEAR = 4, FAR = 12;
-export async function playFileSession(out = null) {
+export async function playFileSession(out = null, raw = false) {
   const bad = [];
   let checks = 0;
   const ok = (cond, what) => { checks++; if (!cond) bad.push(what); };
@@ -195,11 +262,14 @@ export async function playFileSession(out = null) {
   const four3 = photo(960, 720, [2, 2]), first = openVolume((lba, n) => card.read(lba, n)).find(`${dir}`);
   ok(!!first, `${MODEL}: ${dir} on the card`);
   const files = [null, four3, withOrientation(four3, 6), photo(1280, 720, [2, 1]), withOrientation(four3, 3), withOrientation(four3, 2), progressive(four3)];
-  cardPut(card, files.flatMap((bytes, k) => (bytes ? [{ path: `${dir}/P101000${k + 1}.JPG`, bytes }] : [])));
+  // (raw: file k's JPEG is the preview, itself upright, of a raw file with k's Orientation and twice its size)
+  const ext = (n) => (raw && n > 1 ? 'ORF' : 'JPG');
+  const onCard = (jpeg) => { const o = readExif(jpeg).ifd0.get(0x112), sof = jpegSegments(jpeg).find((x) => x.marker === 0xC0 || x.marker === 0xC2).at, u = (at) => jpeg[at] << 8 | jpeg[at + 1]; return rawFile(withOrientation(jpeg, 1), o, [2 * u(sof + 7), 2 * u(sof + 5)]); };
+  cardPut(card, files.flatMap((bytes, k) => (bytes ? [{ path: `${dir}/P101000${k + 1}.${ext(k + 1)}`, bytes: raw ? onCard(bytes) : bytes }] : [])));
   one = open();
   try {
     const { pl, s, lab, name, press } = one, cam = s.camapp;
-    const card_file = (n) => { const vol = openVolume((lba, k) => card.read(lba, k)); return vol.data(vol.find(`${dir}/P101${String(n).padStart(4, '0')}.JPG`)); };
+    const card_file = (n) => { const vol = openVolume((lba, k) => card.read(lba, k)); return vol.data(vol.find(`${dir}/P101${String(n).padStart(4, '0')}.${ext(n)}`)); };
     // INFO's detail view blinks the highlight and shadow warning over the picture (A-HILIGHT-2, A-HILIGHT-3): the frame is
     // taken in the half of the blink that shows the picture
     const show = async (label) => {
@@ -218,7 +288,7 @@ export async function playFileSession(out = null) {
     press('info');
     for (let k = 0; k < 7; k++) press('left', 600);
     delete cam.still_record;
-    const first = new Map(sizes.map(([n, b]) => [n, `${b[0] | b[1] << 8}x${b[2] | b[3] << 8}`]).reverse()), size_of = (n) => { if (n >= 6) return '0x0'; const d = decodeJpeg(files[n - 1] ?? card_file(n)); return `${d.width}x${d.height}`; };
+    const first = new Map(sizes.map(([n, b]) => [n, `${b[0] | b[1] << 8}x${b[2] | b[3] << 8}`]).reverse()), size_of = (n) => { if (n >= 6) return '0x0'; const d = decodeJpeg(files[n - 1] ?? card_file(n)), k = raw && n > 1 ? 2 : 1; return `${k * d.width}x${k * d.height}`; };
     ok(first.size === 7 && [...first].every(([n, v]) => v === size_of(n)), `${MODEL}, INFO before PLAY's walk: ${JSON.stringify([...first])}`);
     for (let k = 0; k < 6 && !/DISP_SIMPLE/.test(name()); k++) press('info');
     while (cam.shown().number !== 7) press('left', 600);
@@ -227,8 +297,8 @@ export async function playFileSession(out = null) {
       const box = info ? BOX[MODEL] ?? BOX_720 : null, where = info ? 'INFO' : 'PLAY';
       ok(JSON.stringify(cam.play_box?.box) === JSON.stringify(box ?? [cam.play_box.screen[0] / 2, cam.play_box.screen[1] / 2, ...cam.play_box.screen]), `${MODEL}, ${where}: the box asked ${JSON.stringify(cam.play_box)}`);
       for (let k = 0; k < 7; k++) {
-        const img = cam.shown(), decodes = cam.pictures.decodes, vol = openVolume((lba, n) => card.read(lba, n)), n = img.number;
-        const bytes = vol.data(vol.find(`${dir}/P101${String(n).padStart(4, '0')}.JPG`)), f = await show(`${where}-${n}`);
+        const img = cam.shown(), decodes = cam.pictures.decodes, n = img.number;
+        const bytes = raw && n > 1 ? files[n - 1] : card_file(n), f = await show(`${where}-${n}`);
         if (n >= 6) {
           const dark = f[2].filter((c) => (c & 255) === GREY).length / f[2].length, u = pl.session.status().camapp.play_unshown;
           ok(dark > (info ? 0.7 : 0.9) && u && (n === 6 ? /Orientation is 2/ : /decodeJpeg/).test(u.why), `${MODEL}, ${where}: file ${n}: ${(100 * dark).toFixed(0)}% the display's grey, ${JSON.stringify(u)}`);
@@ -303,6 +373,33 @@ export async function playFileSession(out = null) {
   } catch (e) { ok(false, `${MODEL}, the second session: ${e.stack.slice(0, 900)}`); }
   const turns = !!one.s.acc?.rotate;
   try { one.pl.close_session(); } catch { /* closed */ }
+  if (raw) {
+    // two files more: one whose start of the preview has no value and names a JPEG behind the maker note, and a JPEG under a
+    // RAW picture's name. Each is the display's grey in PLAY, with its reason, and in the index view, and the session goes on
+    const wrongStart = rawFile(four3, 1, [1920, 1440], { data: four3.length }), v = new DataView(wrongStart.buffer), behind = 60 + 118 + four3.length;
+    wrongStart.set(four3, behind); v.setUint32(124, 0, true); v.setUint32(128, behind - 60, true);
+    cardPut(card, [[8, wrongStart], [9, four3]].map(([n, bytes]) => ({ path: `${dir}/P101000${n}.ORF`, bytes })));
+    one = open();
+    try {
+      const { pl, s, name, press } = one, cam = s.camapp, dark = (f) => f[2].filter((c) => (c & 255) === GREY).length / f[2].length;
+      press('s1'); press('play', 1500);
+      for (let k = 0; k < 6 && !/DISP_SIMPLE/.test(name()); k++) press('info');
+      for (const [n, why] of [[9, /RAW picture whose file is no raw file/], [8, /tag 0x101 is 0 of the type 4/], [2, null]]) {
+        for (let k = 0; k < 9 && cam.shown().number !== n; k++) press('left', 900);
+        const f = s.frame(), u = pl.session.status().camapp.play_unshown, r = compare(f, decodeJpeg(four3), 0, null);
+        ok(cam.shown().number === n && (why ? dark(f) > 0.9 && why.test(u?.why) && u.path.endsWith(`P101000${n}.ORF`) : good(r) && !u), `${MODEL}, damaged: file ${n} in PLAY: ${(100 * dark(f)).toFixed(0)}% the display's grey, ${JSON.stringify(u)}, ${say(r)}`);
+      }
+      press(indexKeys(MODEL)[0]);
+      const ix = cam.play_index, page = s.frame(), images = ix.images(cam.play_list.length), cells = [];
+      images.forEach((i, k) => {
+        const n = i === null ? 0 : cam.play_list[i].number, { x, y, w, h } = ix.cells[k];
+        if ([2, 8, 9].includes(n)) cells.push([n, compare(page, decodeJpeg(four3), 0, [x + w / 2, y + h / 2, w, h])]);
+      });
+      ok(cells.length === 3 && cells.every(([n, r]) => (n === 2 ? r.far < 0.2 : wrong(r))), `${MODEL}, damaged: the index view's cells: ${cells.map(([n, r]) => `file ${n} ${say(r)}`).join('; ')}`);
+      console.log(`${MODEL} damaged raw files: ${cells.map(([n, r]) => `file ${n} ${say(r)}`).join('; ')}`);
+    } catch (e) { ok(false, `${MODEL}, the damaged raw files: ${e.stack.slice(0, 900)}`); }
+    try { one.pl.close_session(); } catch { /* closed */ }
+  }
   if (!turns) return { checks, bad };
   // shots of the camera on its side (PER_ROTATE's getter): the file's Orientation says it, so PLAY with the camera as
   // it was shows the picture as taken, and level upright
@@ -332,9 +429,9 @@ export async function playFileSession(out = null) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const at = process.argv.indexOf('--out'), units = process.argv.includes('--units');
-  const r = units ? playFileUnits() : await playFileSession(at > 0 ? process.argv[at + 1] : null);
-  console.log(`playback's picture from its file${units ? ', units' : ''}: ${r.checks - r.bad.length}/${r.checks}`);
+  const at = process.argv.indexOf('--out'), units = process.argv.includes('--units'), raw = process.argv.includes('--raw');
+  const r = units ? playFileUnits() : await playFileSession(at > 0 ? process.argv[at + 1] : null, raw);
+  console.log(`playback's picture from its file${units ? ', units' : raw ? ', raw files' : ''}: ${r.checks - r.bad.length}/${r.checks}`);
   r.bad.forEach((x) => console.log('  ', x));
   process.exit(r.bad.length ? 1 : 0);
 }

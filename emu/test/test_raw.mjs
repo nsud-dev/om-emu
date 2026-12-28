@@ -30,13 +30,21 @@
 //   rawOverlay  (the same bodies, control camapp 3) two RAW pictures, then Image Overlay's 2Images Merge in PLAY: both
 //               files are decoded and the module's request to REC for the merged picture stops the session by name, as
 //               its request for a preview does (the block made here: no key path of the test asks for one)
-//   node emu/test/test_raw.mjs [--units] [--form] [--session] [--play] [--edit] [--overlay]
+//   rawZoom     (the same bodies, control camapp 1) a JPEG and a RAW picture taken, then PLAY in the same session: the
+//               still information gives the size in the .ORF's tags, and the enlarged view at two times shows the middle
+//               of the picture and, scrolled as far as it goes, its upper left corner, each compared with the file's own
+//               picture (refs/jpeg.mjs). A RAW picture at 16:9, whose tags give the 4:3 size: the lab's frame at its own
+//               size, its file refused by name. Control: neither is the other part
+//   node emu/test/test_raw.mjs [--units] [--form] [--session] [--play] [--zoom] [--edit] [--overlay]
 import { createMachine } from '../src/machine.mjs';
 import { RUN_NS } from '../src/dev/cic.mjs';
 import { PARAMS, decode, encode, packRow, unpackRow } from '../src/dev/ciccodec.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
+import { settingNames } from '../host/setnames.mjs';
+import { rawPreview } from '../src/lab/playpic.mjs';
+import { pixelAt } from './test_playfile.mjs';
 import { MODEL } from '../src/fw/model.mjs';
 
 // the .ORF's Model on each body (test_storage.mjs EXIF_BODY's)
@@ -137,6 +145,7 @@ export async function orfForm() {
   return t;
 }
 
+const PREVIEW_AT = 52224;       // (docs/hle-gaps/4.8.md 4.8.39)
 export async function rawSession() {
   const t = tester(), { ok } = t;
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -183,6 +192,10 @@ export async function rawSession() {
       let px = null;
       try { px = decodeJpeg(b.subarray(mn.at + pv, mn.at + pv + pl2)); } catch (e) { px = String(e?.message ?? e); }
       ok(cs[0x100]?.v === 1 && px?.width > 0 && mn.at + pv + pl2 <= at, `${name}: the preview the maker note names (${pl2} bytes at ${mn.at + pv}) decodes: ${px?.width ? `${px.width} x ${px.height}` : px}`);
+      // what S-PLAYVIEW reads of it (4.8.59), against the place E143's header maker gives the preview and this file's reader
+      const got = rawPreview(b), size = [ip[0x614]?.v, ip[0x615]?.v];
+      ok(mn.at + pv === PREVIEW_AT && Buffer.compare(Buffer.from(got.bytes), Buffer.from(b.subarray(PREVIEW_AT, PREVIEW_AT + pl2))) === 0 && got.size.join() === size.join() && got.orientation === i0[0x112]?.v,
+        `${name}: rawPreview gives ${got.bytes.length} bytes, ${got.size.join(' x ')}, Orientation ${got.orientation}: want ${pl2} from ${PREVIEW_AT}, ${size.join(' x ')}, ${i0[0x112]?.v}`);
       return b;
     };
     const used = () => pl.stand_ins_in_use(), RAWS = ['S-CIC', 'A-CIC-1', 'A-CIC-2', 'H-CICINIT', 'S-JPEGENC'];
@@ -243,6 +256,72 @@ export async function rawPlay() {
     ok(s.status().gui_name === 'SS_PLAY_SINGLE/ID_ST_DISP_SIMPLE' && pm.unit.runs === 1, `${MODEL}: PLAY shows ${s.status().gui_name} after ${pm.unit.runs} decodes`);
     ok(got.length > 0 && eq(b.subarray(pv.at, pv.at + pv.n)), `${MODEL}: the decode's ${got.length} bytes are the .ORF's preview, ${pv.n} at ${pv.at}`);
     ok(!eq(b.subarray(0, got.length)), `${MODEL}: (control) they are not the file's first bytes`);
+  } catch (e) { ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`); } finally { try { pl.close_session(); } catch { /* closed */ } }
+  return t;
+}
+
+// the enlarged view of pictures taken in the session (S-PLAYVIEW, control camapp 1; 4.8.59)
+export async function rawZoom() {
+  const t = tester(), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '1' },
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000 });
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const press = (id, ms = 900) => {
+      const dial = /^(\w+)_dial:([+-]\d)$/.exec(id);
+      if (dial) pl.run_input({ type: 'dial', id: dial[1], detents: Number(dial[2]) });
+      else for (const action of ['down', 'up']) { pl.run_input({ type: 'key', id, action }); if (action === 'down') idle(150); }
+      idle(ms);
+    };
+    idle(1500);
+    pl.run_input({ type: 'scene', change: { liveview: true, preset: 'chart' } }); idle(500);
+    for (const [group, aspect] of [[[1, 0], 1], [[4, 1], 1], [[4, 1], 3]]) {
+      s.set_group(10, group); s.set(settingNames(MODEL).names.indexOf('MODE_ASPECT_RATIO'), aspect); idle(300);
+      press('s1', 300); press('s2', 2500);
+    }
+    const v = openVolume((l, n) => s.storage.card.read(l, n)), file = (im) => { const e = v.find(im.file.path.slice(3).replaceAll('\\', '/')); return v.data(e).subarray(0, e.size); };
+    ok(ca.images.map((im) => im.file.path.slice(-3)).join() === 'JPG,ORF,ORF', `${MODEL}: the pictures ${ca.images.map((im) => im.file.path).join()}`);
+    const sizes = new Map(), still = ca.still_record;
+    ca.still_record = function (info, img, kind) { still.call(this, info, img, kind); const b = lab.sim.read(info + 16, 4); if (img) sizes.set(img.number, `${b[0] | b[1] << 8} x ${b[2] | b[3] << 8}`); };
+    press('play', 1500);
+    // the part of the display more than 24 from the picture d at two times, its window's left and upper edge at (a, b) of
+    // the way the window can go: 0.5, 0.5 the middle, 0, 0 the corner; the navigator and the arrows left out
+    const far = (d, a, b) => {
+      const [W, H, words] = s.frame(), k = 2 * Math.min(W / d.width, H / d.height), wide = W / k / d.width, high = H / k / d.height, [nx, ny, nw, nh] = ca.play_nav ?? [0, 0, 0, 0], [vw, vh] = ca.play_view;
+      let n = 0, off = 0;
+      for (let y = 1; y < H; y += 3) for (let x = 1; x < W; x += 3) {
+        if (Math.abs((x + 0.5) * vw / W - nx) <= nw / 2 + 3 && Math.abs((y + 0.5) * vh / H - ny) <= nh / 2 + 3) continue;
+        const c = words[y * W + x], px = [c & 255, c >> 8 & 255, c >> 16 & 255];
+        n++;
+        if (pixelAt(d, 0, (1 - wide) * a + wide * (x + 0.5) / W, (1 - high) * b + high * (y + 0.5) / H).some((e, k) => Math.abs(e - px[k]) > 24)) off++;
+      }
+      return off / n;
+    };
+    for (const im of [...ca.images].reverse()) {
+      const b = file(im), raw = /ORF$/.test(im.file.path), what = `${MODEL}: ${im.file.path.slice(-12)}`, i0 = raw && ifd(b, 8), mn = raw && ifd(b, i0[0x8769].v)[0x927c].at, ip = raw && ifd(b, mn + ifd(b, mn + 16, mn)[0x2040].v, mn);
+      const p = raw ? preview(b) : { at: 0, n: b.length }, d = decodeJpeg(b.subarray(p.at, p.at + p.n)), shaped = raw && d.width * 3 === d.height * 4, want = shaped ? `${ip[0x614].v} x ${ip[0x615].v}` : `${d.width} x ${d.height}`;
+      ok(ca.shown().number === im.number && (!raw || im.number === (shaped ? 2 : 3)) && (!shaped || want !== `${d.width} x ${d.height}`), `${what} is shown (${ca.shown().number}), ${want}, its picture ${d.width} x ${d.height}`);
+      // (the lab's own frame is sharper than its file, which holds the mean of each 8 x 8 block: more of the chart's edges)
+      const near = raw && !shaped ? 0.2 : 0.05;
+      press('main_dial:+1');
+      const mid = [far(d, 0.5, 0.5), far(d, 0, 0)];
+      ok(ca.play_zoom.mag === 2 && mid[0] < near && mid[1] > 0.2, `${what} at ${ca.play_zoom.mag} times: ${mid.map((x) => (100 * x).toFixed(1)).join('% off its middle, ')}% off its corner`);
+      for (let k = 0; k < 12; k++) { press('left', 200); press('up', 200); }
+      const top = [far(d, 0, 0), far(d, 0.5, 0.5)];
+      ok(ca.play_zoom.mag === 2 && top[0] < near && top[1] > 0.2, `${what} scrolled to its corner (${ca.play_zoom.pos}): ${top.map((x) => (100 * x).toFixed(1)).join('% off it, ')}% off its middle`);
+      console.log(`${what}: ${want}, the middle ${mid.map((x) => x.toFixed(3))}, the corner ${top.map((x) => x.toFixed(3))}`);
+      ok((raw && !shaped) === /not the shape/.test(ca.pictures.file(im).why ?? ''), `${what}: its file is ${ca.pictures.file(im).why ?? 'shown'}`);
+      press('main_dial:-1');
+      for (let k = 0; k < 6 && !sizes.has(im.number); k++) press('info');
+      ok(sizes.get(im.number) === want, `${what}: the still information says ${sizes.get(im.number)}, want ${want}`);
+      for (let k = 0; k < 6 && !/DISP_SIMPLE/.test(s.status().gui_name); k++) press('info');
+      press('left', 1200);
+    }
   } catch (e) { ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`); } finally { try { pl.close_session(); } catch { /* closed */ } }
   return t;
 }
@@ -320,7 +399,7 @@ export async function rawOverlay() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const PARTS = [['--units', 'the RAW codec\'s units', cicUnits], ['--form', 'rec_ImgPro_Orf_Result\'s records', orfForm], ['--session', 'RAW and RAW + JPEG on the card', rawSession], ['--play', 'PLAY of a RAW picture', rawPlay], ['--edit', 'the RAW edit of a RAW picture', rawEdit], ['--overlay', 'Image Overlay\'s request', rawOverlay]];
+  const PARTS = [['--units', 'the RAW codec\'s units', cicUnits], ['--form', 'rec_ImgPro_Orf_Result\'s records', orfForm], ['--session', 'RAW and RAW + JPEG on the card', rawSession], ['--play', 'PLAY of a RAW picture', rawPlay], ['--zoom', 'the enlarged view of a RAW picture of the session', rawZoom], ['--edit', 'the RAW edit of a RAW picture', rawEdit], ['--overlay', 'Image Overlay\'s request', rawOverlay]];
   const all = !PARTS.some(([o]) => process.argv.includes(o)), rs = [];
   for (const [o, n, f] of PARTS) if (all || process.argv.includes(o)) rs.push([n, await f()]);
   for (const [n, r] of rs) { console.log(`${n}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); }
