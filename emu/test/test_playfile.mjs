@@ -426,7 +426,7 @@ export async function playFileSession(out = null, raw = false, camapp = '1') {
     press('play', 1500);
     const after = (await show('after'))[2], grey = after.filter((c) => (c & 255) === GREY).length / after.length;
     // (under control camapp 3 a part of E118's display is green then, after a JPEG too, and 46% of it grey; E120 has 91%
-    // grey there and E122 92%: X, docs/hle-gaps/4.8.md 4.8.62)
+    // grey there and E122 92%: X, docs/hle-gaps/4.8.md 4.8.63)
     console.log(`${MODEL} after playback, control camapp ${camapp}: ${(100 * grey).toFixed(1)}% of the display its grey`);
     ok(!s.playview_hold && s.lv === null && grey > (camapp === '3' && MODEL === 'E118' ? 0.4 : 0.8), `${MODEL}: after playback (${name()}) the plane is ${s.playview_hold ? 'held' : 'free'}, ${(100 * grey).toFixed(0)}% of the display its grey`);
   } catch (e) { ok(false, `${MODEL}, the second session: ${e.stack.slice(0, 900)}`); }

@@ -60,7 +60,12 @@ const choiceTwice = (image) => {
   return img;
 };
 const headGone = (image) => { const img = Uint8Array.from(image); for (let o = 0; o < 0x400; o++) if (img[o] === 0xfc && img[o + 1] === 0xdc && img[o + 6] === 0xf0 && img[o + 7] === 0xf4) img[o + 7] = 0xcb; return img; };
-const withImage = (change) => (ca) => { ca.s.lab.image = change(ca.s.lab.image); };
+// (the pack's thermistor, S-PACKTEMP, reads its table from this image too: it gets the intact one)
+const withImage = (change) => (ca) => {
+  const { lab, pack_temp } = ca.s, intact = lab.image, damaged = change(intact), pairs = pack_temp.pairs;
+  pack_temp.pairs = () => { lab.image = intact; try { return pairs(); } finally { lab.image = damaged; } };
+  lab.image = damaged;
+};
 
 // A session: the pictures of shots taken (or put on the card), then PLAY. menu: OK too: the types the GUI's call got, what
 // the log says, the menu's kind. erase: the newest erased in playback. second: a card for the second slot
