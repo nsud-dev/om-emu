@@ -6,6 +6,10 @@
 //                 file of a shot taken then would have it (X, 4 orientations at 4 attitudes, PER_ROTATE's getter), and
 //                 only with setting 89, MODE_ORIENTATION_ROTATE_ONOFF, at 1, its default (X); a file with another
 //                 Orientation (0, 2, 4, 5, 7, 9) it does not show at all (X: ID_ST_NO_PICTURE)
+//   an .ORF       the JPEG preview its maker note names (rawPreview), which is what E143's native module decodes for a RAW
+//                 picture too, byte for byte (X, 4.8.39). Turned by the file's own Orientation, its size the one the maker
+//                 note gives, not the preview's (I, both). A TIFF file without that form, or with a preview of
+//                 another shape than that size, shows nothing, by its reason
 //   the chroma    a pixel pair takes its Cb and Cr from the file's samples over its even pixel, turned too (I, as
 //                 src/dev/imgpipe.mjs A-IMGPIPE-16); an odd width's last column is left out, as E143's requests do
 //                 (4.8.43)
@@ -17,7 +21,7 @@ import { drawnSize } from './stillrows.mjs';
 
 // the quarter turns clockwise that show a picture of an Orientation upright (CP-3451; the native module's, X)
 export const QUARTERS = new Map([[1, 0], [6, 1], [3, 2], [8, 3]]);
-const ORIENTATION = 0x112, SHORT = 3, MOVIE = 4;                                     // (MOVIE: the DCF kind of a .MOV)
+const ORIENTATION = 0x112, SHORT = 3, RAW = 3, MOVIE = 4;                            // (RAW, MOVIE: the DCF kinds of an .ORF and a .MOV)
 
 // The Orientation of a JPEG's Exif header (its first Exif APP1, wherever it is before the scan; IFD0), or 1 for a file
 // without the header or the tag
@@ -52,6 +56,57 @@ function exifOf(b) {
     at = end;
   }
   return null;
+}
+
+// The preview of an Olympus or OM SYSTEM raw file, found by its tags as any TIFF reader does: IFD0's Exif IFD (0x8769),
+// its maker note (0x927c), whose head gives its byte order and where its IFD starts and from whose start its offsets
+// count, the CameraSettings IFD (0x2020) in it, there PreviewImageValid (0x100), Start (0x101) and Length (0x102); the
+// picture's size from the ImageProcessing IFD (0x2040), 0x614 and 0x615. { bytes: the JPEG, orientation (IFD0's 0x112,
+// 1 without one), size: [w, h] }; null for a file that is no TIFF; RangeError, by what is missing, for one without this form.
+// So that no damaged file shows other bytes as its preview, each directory must lie in the file, the maker note's and the
+// preview in the maker note, as the firmware's own files have them (X on E143, E137, E144 and E148), each tag used be one value of its type
+// (TIFF 6.0; a directory's offset LONG or IFD), and a tag given twice say the same twice
+const NOTES = [['OM SYSTEM\0\0\0', 16], ['OLYMPUS\0', 12]], TIFF_MAGIC = new Set([0x4f52, 0x5352, 42]);
+const BYTES = 7, IFD = 13, NUMBER = [SHORT, LONG], POINTER = [LONG, IFD];
+export function rawPreview(b) {
+  const text = (o, n) => String.fromCharCode(...b.subarray(o, o + n)), order = text(0, 2), hex = (n) => `0x${n.toString(16)}`;
+  if (order !== 'II' && order !== 'MM') return null;
+  const no = (why) => { throw new RangeError(`a TIFF file ${why}: no preview to show`); };
+  const at = (o, n, le) => { if (o + n > b.length) no(`that ends inside its tags, at ${b.length} bytes`); let v = 0; for (let k = 0; k < n; k++) v = v * 256 + b[le ? o + n - 1 - k : o + k]; return v; };
+  const main = order === 'II';
+  if (!TIFF_MAGIC.has(at(2, 2, main))) return null;
+  // the IFD at off, which ends by end: its one entry of a tag as { type, count, at: where its value or offset is }, or null
+  const directory = (off, end, le) => {
+    const n = at(off, 2, le), room = off + 2 + 12 * n;
+    if (room > end) no(`whose directory at ${off} has ${n} entries, past the end of its room at ${end}`);
+    return (tag) => {
+      const found = [];
+      for (let e = off + 2; e < room; e += 12) if (at(e, 2, le) === tag) found.push(e);
+      if (found.some((e) => text(e, 12) !== text(found[0], 12))) no(`whose directory at ${off} has the tag ${hex(tag)} twice, not the same`);
+      return found.length ? { type: at(found[0] + 2, 2, le), count: at(found[0] + 4, 4, le), at: found[0] + 8 } : null;
+    };
+  };
+  // a tag's one number, of one of the types; null without the tag
+  const value = (tags, tag, types, le) => {
+    const e = tags(tag);
+    if (e && (!types.includes(e.type) || e.count !== 1)) no(`whose tag ${hex(tag)} is ${e.count} of the type ${e.type}, not one of the type ${types.join(' or ')}`);
+    return e && at(e.at, e.type === SHORT ? 2 : 4, le);
+  };
+  const ifd0 = directory(at(4, 4, main), b.length, main), orientation = value(ifd0, ORIENTATION, [SHORT], main) ?? 1;
+  const made = directory(value(ifd0, EXIF_IFD, POINTER, main) ?? no('without an Exif IFD'), b.length, main)(0x927c) ?? no('without a maker note');
+  if (made.type !== BYTES || made.count <= 4) no(`whose maker note is ${made.count} of the type ${made.type}, not bytes`);
+  const note = at(made.at, 4, main), end = note + made.count, head = NOTES.find(([h]) => text(note, h.length) === h);
+  if (end > b.length) no(`whose maker note ends at ${end}, past its ${b.length} bytes`);
+  if (!head) no('whose maker note has another head');
+  const own = text(note + head[1] - 4, 2), le = own === 'II' || (own !== 'MM' && no('whose maker note names no byte order'));
+  const tags = directory(note + head[1], end, le), sub = (tag, name) => directory(note + (value(tags, tag, POINTER, le) ?? no(`whose maker note has no ${name}`)), end, le);
+  const camera = sub(0x2020, 'CameraSettings'), image = sub(0x2040, 'ImageProcessing');
+  const [valid, start, length] = [0x100, 0x101, 0x102].map((t) => value(camera, t, NUMBER, le));
+  if (valid !== 1 || !start || !length) no(`whose maker note names no valid preview (${valid}, ${start}, ${length})`);
+  if (note + start + length > end) no(`whose preview ends at ${note + start + length}, past its maker note's end at ${end}`);
+  const size = [0x614, 0x615].map((t) => value(image, t, NUMBER, le));
+  if (!size[0] || !size[1] || Math.max(...size) > 0xFFFF) no(`whose maker note gives no size of a picture (${size.join(' x ')})`); // INFO's record keeps it in 16 bits
+  return { bytes: b.subarray(note + start, note + start + length), orientation, size };
 }
 
 // A decoded JPEG (jpeg.mjs decodeJpeg) as a frame; RangeError for one of other than 1 or 3 components
@@ -162,37 +217,44 @@ export class PlayPictures {
     if (!movie?.thumb) return { path, why: why ?? 'a movie without the camera\'s small picture in its file' };
     try { return { path, size: movie.size, orientation: null, frame: jpegFrame(decodeJpeg(movie.thumb)) }; } catch (e) { if (!(e instanceof RangeError)) throw e; return { path, why: `its small picture: ${e.message}` }; }
   }
-  // the picture img (camapp.mjs shown()) from its file: { path, size: [w, h] of the JPEG, orientation, frame } or
+  // the picture img (camapp.mjs shown()) from its file: { path, size: [w, h] of the JPEG (a raw file's own), orientation, frame,
+  // scale (a raw file's: the preview's pixels to one of the picture's, across and down) } or
   // { path, why } where there is none to show
   file(img) {
     if (img.kind === MOVIE) return this.still(img);
-    const { path, bytes, why } = this.bytes(img);
+    const { path, bytes, why } = this.bytes(img), listed = img.kind === RAW || /\.ORF$/i.test(path);
     if (why) return { path, why };
-    if (this.kept?.path === path && same(this.kept.bytes, bytes)) return Object.assign(this.kept, this.now()).picture;
+    if (this.kept?.path === path && this.kept.listed === listed && same(this.kept.bytes, bytes)) return Object.assign(this.kept, this.now()).picture;
     let picture;
     try {
-      const d = decodeJpeg(bytes), orientation = exifOrientation(bytes);
+      const raw = rawPreview(bytes);
+      if (!raw && listed) throw new RangeError('a RAW picture whose file is no raw file: no preview to show');
+      const d = decodeJpeg(raw?.bytes ?? bytes), orientation = raw?.orientation ?? exifOrientation(bytes);
       this.decodes += 1;
-      picture = QUARTERS.has(orientation) ? { path, size: [d.width, d.height], orientation, frame: jpegFrame(d) }
+      // (no tag of E143's file tells an aspect other than 4:3 (X): which part of the picture such a preview is, is not known)
+      if (raw && Math.abs(d.width * raw.size[1] - d.height * raw.size[0]) > Math.max(...raw.size)) throw new RangeError(`its preview of ${d.width} x ${d.height} has not the shape of the picture's ${raw.size.join(' x ')}, and which part of it it shows is not known`);
+      picture = QUARTERS.has(orientation) ? { path, size: raw?.size ?? [d.width, d.height], orientation, frame: jpegFrame(d), scale: raw && [d.width / raw.size[0], d.height / raw.size[1]] }
         : { path, why: `its Orientation is ${orientation}, and E143's play module shows no picture for one but 1, 3, 6 and 8` };
       // (jpegFrame's 1 pixel wide, on its side: no whole pair of pixels is left of it)
       if (picture.frame && picture.orientation > 3 && d.height < 2) throw new RangeError('1 pixel high, on its side');
     } catch (e) { if (!(e instanceof RangeError)) throw e; picture = { path, why: e.message }; }
-    this.kept = { ...this.now(), path, bytes, picture };
+    this.kept = { ...this.now(), path, listed, bytes, picture };
     return picture;
   }
   // what is shown for img, turned for a camera whose own shots would have the Orientation `pose` (null: no turning):
-  // { path, size, frame, quarters } from its file (quarters: the turns made); for a picture of the session without one
-  // the lab decodes (a RAW file, a card with no file system) the frame the lab made for it (view: its S-SCENE capture,
+  // { path, size, frame, quarters, scale } from its file (quarters: the turns made; scale turned with it, null for a JPEG); for a picture of the session without one
+  // the lab decodes (a card with no file system) the frame the lab made for it (view: its S-SCENE capture,
   // false for none), why with it; else { path, why }
   shown(img, view, pose = null) {
     const p = this.file(img);
     if (p.frame) {
       const q = pose === null || p.orientation === null ? 0 : (QUARTERS.get(p.orientation) - (QUARTERS.get(pose) ?? 0) + 4) & 3;
       if (p.turned?.q !== q) p.turned = { q, frame: turnFrame(p.frame, q) };
-      return { path: p.path, size: p.size, frame: p.turned.frame, quarters: q };
+      return { path: p.path, size: p.size, frame: p.turned.frame, quarters: q, scale: p.scale && (q & 1 ? [p.scale[1], p.scale[0]] : p.scale) };
     }
-    return img.release === undefined ? p : { ...p, size: img.size, frame: this.s.picture_frame(view, drawnSize(img.size, this.s.jpeg_full)) };
+    if (img.release === undefined) return p;
+    const drawn = drawnSize(img.drawn ?? img.size, this.s.jpeg_full);              // (the lab's frame has not a raw file's size)
+    return { ...p, size: img.size, frame: this.s.picture_frame(view, drawn), scale: img.size && drawn.map((n, i) => n / img.size[i]) };
   }
   // shown's picture in a cell of the display, [cw, ch], as { path, size, frame } or { path, why }: each file decoded once
   // for its cell while the card has the same bytes, however often the page is drawn
@@ -203,7 +265,7 @@ export class PlayPictures {
     if (key && had?.key === key && had.form === form) { this.last = null; return Object.assign(had, this.now()).cell; }
     let cell;
     if (!bytes && view && img.size) {             // no file: the scene's frame, made at the cell's size
-      cell = { path, size: img.size, frame: this.s.picture_frame(view, cellSize(img.size, box, pixel)) };
+      cell = { path, size: img.size, frame: this.s.picture_frame(view, cellSize(img.drawn ?? img.size, box, pixel)) };
     } else {
       const { size = img.size, frame, why } = this.shown(img, view, pose);
       cell = frame && (view || !why) ? { path, size, frame: scaleFrame(frame, ...cellSize(frame, box, pixel)) } : { path, size, why };

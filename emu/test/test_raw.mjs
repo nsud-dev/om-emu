@@ -52,13 +52,22 @@
 //               levels (Mode 4101; the files are at two white-balance presets, and each has its own gains), and the pictures for the screen (4102) and the file (4097) follow. In the file the chart's board is in
 //               the window's bright pane, brighter than beside it. Control: the chart's frame alone, developed the same
 //               way, has the board as dark there as beside it
-//   node emu/test/test_raw.mjs [--units] [--form] [--session] [--second] [--run] [--play] [--edit] [--levels] [--overlay]
+//   rawZoom     (the same bodies, control camapp 1) a JPEG and a RAW picture taken, then PLAY in the same session: the
+//               still information gives the size in the .ORF's tags, and the enlarged view at two times shows the middle
+//               of the picture and, scrolled as far as it goes, its upper left corner, each compared with the file's own
+//               picture (refs/jpeg.mjs). A RAW picture at 16:9, whose tags give the 4:3 size: the lab's frame at its own
+//               size, its file refused by name. Control: neither is the other part. rawZoom(true): the same with --jpeg full,
+//               where the JPEG is as large as the camera's
+//   node emu/test/test_raw.mjs [--units] [--form] [--session] [--second] [--run] [--play] [--zoom] [--zoomfull] [--edit] [--levels] [--overlay]
 import { createMachine } from '../src/machine.mjs';
 import { RUN_NS } from '../src/dev/cic.mjs';
 import { PARAMS, decode, encode, packRow, unpackRow } from '../src/dev/ciccodec.mjs';
 import { BUS } from '../src/core/mem.mjs';
 import { openVolume } from '../refs/volume.mjs';
 import { decodeJpeg } from '../refs/jpeg.mjs';
+import { settingNames } from '../host/setnames.mjs';
+import { rawPreview } from '../src/lab/playpic.mjs';
+import { pixelAt } from './test_playfile.mjs';
 import { MODEL, MODEL_INFO } from '../src/fw/model.mjs';
 import { recTaskIds, recWbCache } from '../src/fw/facts-rec.mjs';
 
@@ -174,6 +183,7 @@ export async function orfForm() {
   return t;
 }
 
+const PREVIEW_AT = 52224;       // (docs/hle-gaps/4.8.md 4.8.39)
 export async function rawSession() {
   const t = tester(), { ok } = t;
   const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
@@ -220,6 +230,10 @@ export async function rawSession() {
       let px = null;
       try { px = decodeJpeg(b.subarray(mn.at + pv, mn.at + pv + pl2)); } catch (e) { px = String(e?.message ?? e); }
       ok(cs[0x100]?.v === 1 && px?.width > 0 && mn.at + pv + pl2 <= at, `${name}: the preview the maker note names (${pl2} bytes at ${mn.at + pv}) decodes: ${px?.width ? `${px.width} x ${px.height}` : px}`);
+      // what S-PLAYVIEW reads of it (4.8.62), against the place E143's header maker gives the preview and this file's reader
+      const got = rawPreview(b), size = [ip[0x614]?.v, ip[0x615]?.v];
+      ok(mn.at + pv === PREVIEW_AT && Buffer.compare(Buffer.from(got.bytes), Buffer.from(b.subarray(PREVIEW_AT, PREVIEW_AT + pl2))) === 0 && got.size.join() === size.join() && got.orientation === i0[0x112]?.v,
+        `${name}: rawPreview gives ${got.bytes.length} bytes, ${got.size.join(' x ')}, Orientation ${got.orientation}: want ${pl2} from ${PREVIEW_AT}, ${size.join(' x ')}, ${i0[0x112]?.v}`);
       return b;
     };
     const used = () => pl.stand_ins_in_use(), RAWS = ['S-CIC', 'A-CIC-1', 'A-CIC-2', 'H-CICINIT', 'S-JPEGENC'];
@@ -393,6 +407,79 @@ export async function rawPlay() {
   return t;
 }
 
+// the enlarged view of pictures taken in the session (S-PLAYVIEW, control camapp 1; 4.8.62); full: with --jpeg full.
+// (Without the white-balance step, so with the pattern in the RAW frame: S-ORFSCENE stops a RAW shot of the live view
+// under control camapp 1, by the clip level it reads)
+export async function rawZoom(full = false) {
+  const t = tester(), { ok } = t;
+  const { loadImage, loadBlock, loadNand, createHash } = await import('../checks/lib/env.mjs');
+  const { Player } = await import('../src/lab/player.mjs');
+  const { PLAYER_PARSER } = await import('../scenarios/session_replay.mjs');
+  const pl = new Player({ ...PLAYER_PARSER, no_browser: true, idle: 'off', a15: 'on', out: '<out>', no_wait_on_error: true, device: 'tft', camapp: '1', ...(full && { jpeg: 'full' }) },
+    { rom: loadImage(), resBlock: loadBlock(), nand: loadNand(), createHash, wallClock: () => performance.now() / 1000, rec_wb: 'off' });
+  try {
+    pl.open_session();
+    const s = pl.session, lab = s.lab, ca = s.camapp;
+    const idle = (ms) => { const to = lab.lab_time() + ms * 1e6; while (lab.lab_time() < to) s.idle_slice(Math.min(to, lab.lab_time() + 50e6)); };
+    const press = (id, ms = 900) => {
+      const dial = /^(\w+)_dial:([+-]\d)$/.exec(id);
+      if (dial) pl.run_input({ type: 'dial', id: dial[1], detents: Number(dial[2]) });
+      else for (const action of ['down', 'up']) { pl.run_input({ type: 'key', id, action }); if (action === 'down') idle(150); }
+      idle(ms);
+    };
+    idle(1500);
+    pl.run_input({ type: 'scene', change: { liveview: true, preset: 'chart' } }); idle(500);
+    for (const [group, aspect] of [[[1, 0], 1], [[4, 1], 1], [[4, 1], 3]]) {
+      s.set_group(10, group); s.set(settingNames(MODEL).names.indexOf('MODE_ASPECT_RATIO'), aspect); idle(300);
+      press('s1', 300); press('s2', 2500);
+    }
+    const v = openVolume((l, n) => s.storage.card.read(l, n)), file = (im) => { const e = v.find(im.file.path.slice(3).replaceAll('\\', '/')); return v.data(e).subarray(0, e.size); };
+    ok(ca.images.map((im) => im.file.path.slice(-3)).join() === 'JPG,ORF,ORF', `${MODEL}: the pictures ${ca.images.map((im) => im.file.path).join()}`);
+    const sizes = new Map(), still = ca.still_record;
+    ca.still_record = function (info, img, kind) { still.call(this, info, img, kind); const b = lab.sim.read(info + 16, 4); if (img) sizes.set(img.number, `${b[0] | b[1] << 8} x ${b[2] | b[3] << 8}`); };
+    press('play', 1500);
+    // the part of the display more than 24 from the picture d at two times, its window's left and upper edge at (a, b) of
+    // the way the window can go: 0.5, 0.5 the middle, 0, 0 the corner; the navigator and the arrows left out
+    const far = (d, a, b) => {
+      const [W, H, words] = s.frame(), k = 2 * Math.min(W / d.width, H / d.height), wide = W / k / d.width, high = H / k / d.height, [nx, ny, nw, nh] = ca.play_nav ?? [0, 0, 0, 0], [vw, vh] = ca.play_view;
+      let n = 0, off = 0;
+      for (let y = 1; y < H; y += 3) for (let x = 1; x < W; x += 3) {
+        if (Math.abs((x + 0.5) * vw / W - nx) <= nw / 2 + 3 && Math.abs((y + 0.5) * vh / H - ny) <= nh / 2 + 3) continue;
+        const c = words[y * W + x], px = [c & 255, c >> 8 & 255, c >> 16 & 255];
+        n++;
+        if (pixelAt(d, 0, (1 - wide) * a + wide * (x + 0.5) / W, (1 - high) * b + high * (y + 0.5) / H).some((e, k) => Math.abs(e - px[k]) > 24)) off++;
+      }
+      return off / n;
+    };
+    // (with --jpeg full the lab makes the preview at the 4:3 size REC asks for at 16:9 too: the whole 4:3 picture, not a part of it stretched)
+    if (full) {
+      const [four3, wide] = ca.images.slice(1).map((im) => { const b = file(im), p = preview(b); return luma(b.subarray(p.at, p.at + p.n)); }), off = [apart(four3, wide), apart(four3, wide, true)];
+      ok(off[0] < 4 && off[1] > 20, `${MODEL}: the previews at 4:3 and 16:9, ${four3.w} x ${four3.h} and ${wide.w} x ${wide.h}: ${off[0].toFixed(2)} apart; control, upside down ${off[1].toFixed(2)}`);
+      console.log(`${MODEL}: the previews at 4:3 and 16:9: ${off.map((x) => x.toFixed(2)).join(', upside down ')}`);
+    }
+    for (const im of [...ca.images].reverse()) {
+      const b = file(im), raw = /ORF$/.test(im.file.path), what = `${MODEL}: ${im.file.path.slice(-12)}`, i0 = raw && ifd(b, 8), mn = raw && ifd(b, i0[0x8769].v)[0x927c].at, ip = raw && ifd(b, mn + ifd(b, mn + 16, mn)[0x2040].v, mn);
+      const p = raw ? preview(b) : { at: 0, n: b.length }, d = decodeJpeg(b.subarray(p.at, p.at + p.n)), shaped = raw && d.width * 3 === d.height * 4, want = shaped ? `${ip[0x614].v} x ${ip[0x615].v}` : `${d.width} x ${d.height}`;
+      ok(ca.shown().number === im.number && (!raw || shaped === (full || im.number === 2)) && (!shaped || want !== `${d.width} x ${d.height}`), `${what} is shown (${ca.shown().number}), ${want}, its picture ${d.width} x ${d.height}`);
+      // (the lab's own frame is sharper than its file, which holds the mean of each 8 x 8 block: more of the chart's edges)
+      const near = raw && !shaped ? 0.2 : 0.05;
+      press('main_dial:+1');
+      const mid = [far(d, 0.5, 0.5), far(d, 0, 0)];
+      ok(ca.play_zoom.mag === 2 && mid[0] < near && mid[1] > 0.2, `${what} at ${ca.play_zoom.mag} times: ${mid.map((x) => (100 * x).toFixed(1)).join('% off its middle, ')}% off its corner`);
+      for (let k = 0; k < 12; k++) { press('left', 200); press('up', 200); }
+      const top = [far(d, 0, 0), far(d, 0.5, 0.5)];
+      ok(ca.play_zoom.mag === 2 && top[0] < near && top[1] > 0.2, `${what} scrolled to its corner (${ca.play_zoom.pos}): ${top.map((x) => (100 * x).toFixed(1)).join('% off it, ')}% off its middle`);
+      console.log(`${what}: ${want}, the middle ${mid.map((x) => x.toFixed(3))}, the corner ${top.map((x) => x.toFixed(3))}`);
+      ok((raw && !shaped) === /not the shape/.test(ca.pictures.file(im).why ?? ''), `${what}: its file is ${ca.pictures.file(im).why ?? 'shown'}`);
+      press('main_dial:-1');
+      for (let k = 0; k < 6 && !sizes.has(im.number); k++) press('info');
+      ok(sizes.get(im.number) === want, `${what}: the still information says ${sizes.get(im.number)}, want ${want}`);
+      for (let k = 0; k < 6 && !/DISP_SIMPLE/.test(s.status().gui_name); k++) press('info');
+      press('left', 1200);
+    }
+  } catch (e) { ok(false, `the session stopped: ${String(e?.stack ?? e).slice(0, 900)}`); } finally { try { pl.close_session(); } catch { /* closed */ } }
+  return t;
+}
 // a JPEG's luma, and the mean difference of two of one size (b's rows from the last to the first with `turned`)
 const luma = (b) => { const f = decodeJpeg(b); return { w: f.width, h: f.height, y: f.components[0].samples }; };
 const apart = (a, b, turned = false) => {
@@ -556,7 +643,7 @@ export async function rawOverlay() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const PARTS = [['--units', 'the RAW codec\'s units', cicUnits], ['--form', 'rec_ImgPro_Orf_Result\'s records', orfForm], ['--session', 'RAW and RAW + JPEG on the card', rawSession], ...(MODEL_INFO.card_fs?.second_slot ? [['--second', 'RAW and RAW + JPEG on the second card', rawSecond]] : []), ['--run', 'the image library\'s run for a RAW file (OM_EMU_REC_WB=run)', rawRun], ['--play', 'PLAY of a RAW picture', rawPlay], ['--edit', 'the RAW edit of a RAW picture', rawEdit], ['--levels', 'the RAW edit\'s white balance and size', rawLevels], ['--overlay', 'Image Overlay of two RAW pictures', rawOverlay]];
+  const PARTS = [['--units', 'the RAW codec\'s units', cicUnits], ['--form', 'rec_ImgPro_Orf_Result\'s records', orfForm], ['--session', 'RAW and RAW + JPEG on the card', rawSession], ...(MODEL_INFO.card_fs?.second_slot ? [['--second', 'RAW and RAW + JPEG on the second card', rawSecond]] : []), ['--run', 'the image library\'s run for a RAW file (OM_EMU_REC_WB=run)', rawRun], ['--play', 'PLAY of a RAW picture', rawPlay], ['--zoom', 'the enlarged view of a RAW picture of the session', rawZoom], ['--zoomfull', 'the same with --jpeg full', () => rawZoom(true)], ['--edit', 'the RAW edit of a RAW picture', rawEdit], ['--levels', 'the RAW edit\'s white balance and size', rawLevels], ['--overlay', 'Image Overlay of two RAW pictures', rawOverlay]];
   const all = !PARTS.some(([o]) => process.argv.includes(o)), rs = [];
   for (const [o, n, f] of PARTS) if (all || process.argv.includes(o)) rs.push([n, await f()]);
   for (const [n, r] of rs) { console.log(`${n}: ${r.checks - r.bad.length}/${r.checks}`); r.bad.forEach((x) => console.log('  ', x)); }

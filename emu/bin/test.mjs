@@ -3579,10 +3579,12 @@ if (take("INFO's histogram in playback")) {
 }
 // Playback's picture without the native play module, S-PLAYVIEW's from the file on the card: one of an earlier session and
 // six copied onto the card, in PLAY and INFO against an independent decode (test_playfile.mjs; docs/hle-gaps/4.8.md
-// 4.8.53): its units here, each body in a process of its own
+// 4.8.53), and on E137, E144 and E118 (control camapp 3) the six as raw files' previews (4.8.62): its units here, each
+// body in a process of its own
 if (take("playback's picture from its file")) {
   const { playFileUnits } = await import('../test/test_playfile.mjs');
-  const runs = ['E118', 'E130', 'E139', 'E144', 'E148', 'E145', 'E132', 'E143'].map((m) => [m, spawnPool(process.execPath, [new URL('../test/test_playfile.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } })]);
+  const run1 = (m, ...args) => [[m, ...args].join(' '), spawnPool(process.execPath, [new URL('../test/test_playfile.mjs', import.meta.url).pathname, ...args], { env: { ...process.env, OM_EMU_MODEL: m } })];
+  const runs = [...['E118', 'E130', 'E139', 'E144', 'E148', 'E145', 'E132', 'E143'].map((m) => run1(m)), ...['E137', 'E144'].map((m) => run1(m, '--raw')), run1('E118', '--raw', '--camapp3')];
   const pu = playFileUnits(), out = [], fails = [...pu.bad];
   for (const [m, run] of runs) {
     const r = await run;
@@ -4629,7 +4631,7 @@ if (take("H-SHOTALLOC over 20 pictures (E143)")) {
 // RAW and RAW + JPEG on the card (test_raw.mjs; docs/hle-gaps/4.8.md 4.8.36, 4.8.39): the .ORF with the firmware's
 // header and S-RAWFRAME's frame in its strip (no live view: the scene's is test_orfscene.mjs's), coded by S-CIC (4.3.91), read back from the card, the same on the second
 // card alone (E143, E146), rec_ImgPro_Orf_Result's
-// records as the body's code reads them, PLAY of a RAW picture from its preview, its RAW edit and an Image
+// records as the body's code reads them, PLAY of a RAW picture from its preview, one enlarged in its own session, its RAW edit and an Image
 // Overlay of two to the JPEG on the card (4.8.60), on E143, E146 and E147
 const rawBody = async (m) => {
   const r = await spawnPool(process.execPath, [new URL('../test/test_raw.mjs', import.meta.url).pathname], { env: { ...process.env, OM_EMU_MODEL: m } });
